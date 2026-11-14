@@ -6,6 +6,11 @@ import { safeImageSource } from "@/lib/media";
 import { AdminDialog } from "@/components/admin-dialog";
 import { AdminCourtCalendar, CounterPaymentDialog } from "@/components/admin-court-calendar";
 import { AdminCashup } from "@/components/admin-cashup";
+import { AdminRank } from "@/components/admin-rank";
+import { AdminBigScreen } from "@/components/admin-bigscreen";
+import { AdminClasses } from "@/components/admin-classes";
+import { AdminPromotions } from "@/components/admin-promotions";
+import { AdminSportRates } from "@/components/admin-sport-rates";
 import { AdminFeedbackProvider, useAdminFeedback } from "@/components/admin-feedback";
 import { AdminNotice } from "@/components/admin-notice";
 import type { NoticeTone } from "@/lib/admin-notices";
@@ -14,7 +19,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useRouter } from "next/navigation";
 import {
   CalendarDays, ChartColumn, ChevronDown, ChevronRight, Download, Dumbbell, KeyRound, LayoutDashboard, Lightbulb, LogOut, Menu, PanelsTopLeft, RefreshCw,
-  ScanLine, ScrollText, Search, Server, ShieldCheck, Ticket, UserCog, UserRound, Users, X, type LucideIcon,
+  ScanLine, ScrollText, Search, Server, ShieldCheck, Ticket, Trophy, Tv, UserCog, UserRound, Users, X, type LucideIcon,
+  CalendarClock,
+  Gift,
 } from "lucide-react";
 import { canAccessSection, canViewSlips } from "@/lib/admin-permissions";
 import { AdminDashboard } from "@/components/admin-dashboard";
@@ -71,7 +78,7 @@ type AdminTrainer = {
 type TrainerPackage = { title: string; text: string; price: number };
 type TrainerScheduleDay = { day: string; date?: string; slots: { time: string; status: "available" | "full" | "off" }[] };
 type AdminPayment = { paymentNo: string; displayName: string; method: string; amount: number; status: string; createdAt?: string | null; paidAt?: string | null; itemName?: string | null; itemType?: string | null; slipUploadedAt?: string | null; previousSlipCount?: number | null; refundStatus?: string | null; cancelReason?: string | null };
-type AdminCourt = { id: number; sportId?: number; sportName: string; name: string; zone?: string | null; capacity?: number | null; surface?: string | null; hourlyRate?: number | null; sortOrder?: number | null; notes?: string | null; status: string };
+type AdminCourt = { id: number; sportId?: number; sportName: string; name: string; zone?: string | null; courtKind?: string | null; sharedSpace?: string | null; capacity?: number | null; surface?: string | null; hourlyRate?: number | null; nightRate?: number | null; sortOrder?: number | null; notes?: string | null; status: string };
 type AdminStaff = {
   id: number;
   username: string;
@@ -200,6 +207,10 @@ const copy = {
     coupons: "ระบบคูปอง",
     scanner: "สแกน QR",
     bookings: "ระบบจอง",
+    rank: "Buffet Rank",
+    bigscreen: "จอยักษ์ (Big Screen)",
+    classes: "คลาสและตารางเรียน",
+    promotions: "โปรโมชัน",
     trainers: "เทรนเนอร์",
     content: "App Content",
     audit: "ตรวจสอบระบบ",
@@ -247,7 +258,11 @@ const copy = {
     zone: "โซน",
     capacity: "ความจุ",
     surface: "พื้นสนาม",
-    hourlyRate: "ราคาเฉพาะสนาม",
+    hourlyRate: "ราคาเฉพาะสนาม (กลางวัน)",
+    nightRate: "ราคากลางคืน (เว้นว่าง = กลางวัน x 1.5)",
+    courtKind: "ประเภทให้สมาชิกเลือก เช่น Full Court / Half Court",
+    sharedSpace: "พื้นที่ใช้ร่วม เช่น indoor-left,indoor-right",
+    sharedSpaceHint: "สนามที่มีพื้นที่ร่วมกันจะจองซ้อนกันไม่ได้ แม้อยู่คนละกีฬา (บาสอินดอร์กับวอลเลย์บอล)",
     notes: "หมายเหตุ",
     courtMix: "สนามแยกตามกีฬา",
     operationsPulse: "สัญญาณการทำงานวันนี้",
@@ -564,6 +579,10 @@ const copy = {
     coupons: "Coupons",
     scanner: "Scan QR",
     bookings: "Bookings",
+    rank: "Buffet Rank",
+    bigscreen: "Big Screen",
+    classes: "Classes",
+    promotions: "Promotion",
     trainers: "Trainers",
     content: "App Content",
     audit: "Audit",
@@ -611,7 +630,11 @@ const copy = {
     zone: "Zone",
     capacity: "Capacity",
     surface: "Surface",
-    hourlyRate: "Court rate",
+    hourlyRate: "Court day rate",
+    nightRate: "Night rate (empty = day rate x 1.5)",
+    courtKind: "Option members pick, e.g. Full Court / Half Court",
+    sharedSpace: "Shared floor space, e.g. indoor-left,indoor-right",
+    sharedSpaceHint: "Courts sharing floor space can never be booked at the same time, even across sports (indoor basketball and volleyball)",
     notes: "Notes",
     courtMix: "Courts by Sport",
     operationsPulse: "Operations Pulse",
@@ -898,6 +921,10 @@ const tabs = [
   ["content", "Content", "content", PanelsTopLeft],
   ["coupons", "Coupons", "coupons", Ticket],
   ["bookings", "Bookings", "bookings", CalendarDays],
+  ["rank", "Buffet Rank", "rank", Trophy],
+  ["classes", "Classes", "classes", CalendarClock],
+  ["promotions", "Promotion", "promotions", Gift],
+  ["bigscreen", "Big Screen", "bigscreen", Tv],
   ["scanner", "Scan QR", "scanner", ScanLine],
   ["trainers", "Trainers", "trainers", Dumbbell],
   ["audit", "Audit", "audit", ScrollText],
@@ -913,7 +940,7 @@ type AdminNavGroup = { labelTh: string; labelEn: string; items: AdminTab[] };
 const reportSectionIds = ["overview", "finance", "cashup", "bookings", "members", "coupons", "trainers", "courts", "engagement", "audit"] as const;
 const adminNavGroups: AdminNavGroup[] = [
   { labelTh: "ภาพรวม", labelEn: "Overview", items: ["dashboard"] },
-  { labelTh: "งานบริการหลัก", labelEn: "Core Operations", items: ["bookings", "scanner", "members", "trainers", "coupons", "content"] },
+  { labelTh: "งานบริการหลัก", labelEn: "Core Operations", items: ["bookings", "rank", "classes", "scanner", "members", "trainers", "coupons", "promotions", "content", "bigscreen"] },
   { labelTh: "รายงานและวิเคราะห์", labelEn: "Reports & Analytics", items: ["reports", "analysis"] },
   { labelTh: "ทีมงานและสิทธิ์", labelEn: "Team & Access", items: ["staff", "roles"] },
   { labelTh: "ระบบและความปลอดภัย", labelEn: "System & Security", items: ["audit", "security", "system"] },
@@ -926,6 +953,10 @@ function pageDescription(tab: AdminTab, lang: Lang) {
       members: "ค้นหาและตรวจสอบข้อมูลสมาชิก สถานะ และช่องทางติดต่อ",
       scanner: "ตรวจสอบ QR และยืนยันใช้สิทธิ์หน้างาน",
       bookings: "ติดตามรายการจอง เวลาใช้งาน ยอดชำระ และสถานะสนาม",
+      rank: "รอบ Buffet Rank / Open Run ผู้เล่น การจัดคู่ บันทึกผล คะแนน ELO รางวัล และห้องตามระดับฝีมือ",
+      bigscreen: "ผังรายการถ่ายทอดสดบนจอยักษ์ วันนี้/พรุ่งนี้ พร้อมโซนจอ",
+      classes: "คลาส HYROX · Pilates · Airfit · Service Class เวลาเรียน ที่รับ ผู้สอน ห้อง ตารางรายสัปดาห์ และรายชื่อผู้จองแต่ละรอบ",
+      promotions: "ดีลประจำสัปดาห์ แพ็กเกจราคา Member และรายชื่อสมาชิก PPA สำหรับยืนยัน OTP",
       trainers: "จัดการโปรไฟล์ รูปภาพ ราคา และสถานะเทรนเนอร์ของสปอร์ตคอมเพล็กซ์",
       content: "จัดการ banner, promotion, class schedule, live TV, membership และ screen จาก prototype",
       coupons: "ตรวจสอบคูปอง หมวดหมู่ ราคา และการใช้งาน",
@@ -942,6 +973,10 @@ function pageDescription(tab: AdminTab, lang: Lang) {
       members: "Search and review member profiles, status, and contact data.",
       scanner: "Verify member QR codes and confirm access.",
       bookings: "Track bookings, session times, payments, and court states.",
+      rank: "Buffet Rank / Open Run sessions: players, pairing, results, ELO ratings, prizes and rooms by level.",
+      bigscreen: "Program guide of the big screens for today and tomorrow, with the screen zone.",
+      classes: "HYROX · Pilates · Airfit · Service Class: times, places, instructors, rooms, the weekly timetable and who booked each class time.",
+      promotions: "Weekly deals, Member-price packages and the PPA member list for the OTP check.",
       trainers: "Manage trainer profiles, photos, prices, and active status.",
       content: "Manage banners, promotions, class schedules, live TV, membership, and prototype screens.",
       coupons: "Review coupons, categories, pricing, and usage.",
@@ -1205,6 +1240,10 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
           {tab === "coupons" && <CouponManager adminKey={adminKey} lang={lang} rows={couponRows} setRows={setCouponRows} t={t} />}
           {tab === "scanner" && <AdminQrScanner lang={lang} />}
           {tab === "bookings" && <BookingManager adminKey={adminKey} courts={courtRows} lang={lang} rows={bookingRows} setCourts={setCourtRows} setRows={setBookingRows} t={t} />}
+          {tab === "rank" && <AdminRank lang={lang} />}
+          {tab === "bigscreen" && <AdminBigScreen lang={lang} />}
+          {tab === "classes" && <AdminClasses lang={lang} />}
+          {tab === "promotions" && <AdminPromotions lang={lang} />}
           {tab === "trainers" && (
             <TrainerManager
               adminKey={adminKey}
@@ -1440,6 +1479,9 @@ function BookingManager({
     capacity: 4,
     surface: "",
     hourlyRate: 0,
+    nightRate: 0,
+    courtKind: "",
+    sharedSpace: "",
     sortOrder: 0,
     notes: "",
     status: "available",
@@ -1480,12 +1522,12 @@ function BookingManager({
   const resetCourt = () => {
     setEditingCourtId(null);
     setCourtError("");
-    setCourtForm({ sportId: sportOptions[0]?.id || 1, name: "", zone: "Main", capacity: 4, surface: "", hourlyRate: 0, sortOrder: 0, notes: "", status: "available" });
+    setCourtForm({ sportId: sportOptions[0]?.id || 1, name: "", zone: "Main", capacity: 4, surface: "", hourlyRate: 0, nightRate: 0, courtKind: "", sharedSpace: "", sortOrder: 0, notes: "", status: "available" });
   };
   const editCourt = (court: AdminCourt) => {
     setEditingCourtId(court.id);
     setCourtError("");
-    setCourtForm({ sportId: court.sportId || sportOptions[0]?.id || 1, name: court.name, zone: court.zone || "Main", capacity: Number(court.capacity || 4), surface: court.surface || "", hourlyRate: Number(court.hourlyRate || 0), sortOrder: Number(court.sortOrder || 0), notes: court.notes || "", status: court.status });
+    setCourtForm({ sportId: court.sportId || sportOptions[0]?.id || 1, name: court.name, zone: court.zone || "Main", capacity: Number(court.capacity || 4), surface: court.surface || "", hourlyRate: Number(court.hourlyRate || 0), nightRate: Number(court.nightRate || 0), courtKind: court.courtKind || "", sharedSpace: court.sharedSpace || "", sortOrder: Number(court.sortOrder || 0), notes: court.notes || "", status: court.status });
     setCourtModalOpen(true);
   };
   const submitCourt = async () => {
@@ -1529,6 +1571,7 @@ function BookingManager({
           ))}
         </div>
       </Panel>
+      <AdminSportRates lang={lang} />
       <Panel title={t.courtManager}>
         <div className="admin-list-toolbar">
           <input placeholder={t.courtSearch} value={courtSearch} onChange={(event) => setCourtSearch(event.target.value)} />
@@ -1538,7 +1581,7 @@ function BookingManager({
         <div className="admin-court-grid">
           {filteredCourts.map((court) => (
             <article key={court.id}>
-              <div><b>{court.name}</b><span>{court.sportName} · {court.zone || "-"}</span><small>{t.capacity} {court.capacity || 0} · {court.surface || "-"} · {court.hourlyRate ? `${money(court.hourlyRate, lang)} ฿` : "-"}</small></div>
+              <div><b>{court.name}</b><span>{court.sportName} · {court.zone || "-"}{court.courtKind ? ` · ${court.courtKind}` : ""}</span><small>{t.capacity} {court.capacity || 0} · {court.surface || "-"} · {court.hourlyRate ? `${money(court.hourlyRate, lang)}${court.nightRate ? `/${money(court.nightRate, lang)}` : ""} ฿` : "-"}{court.sharedSpace ? ` · ${court.sharedSpace}` : ""}</small></div>
               <Badge tone={court.status === "available" ? "good" : court.status === "maintenance" ? "warn" : "bad"}>{statusLabel(court.status, t)}</Badge>
               <div className="admin-row-actions"><button type="button" onClick={() => editCourt(court)}>{t.edit}</button><button className="danger" type="button" onClick={() => removeCourt(court)}>{t.delete}</button></div>
             </article>
@@ -1559,6 +1602,9 @@ function BookingManager({
               <label>{t.capacity}<input type="number" value={courtForm.capacity} onChange={(event) => setCourtForm({ ...courtForm, capacity: Number(event.target.value) })} /></label>
               <label>{t.surface}<input value={courtForm.surface} onChange={(event) => setCourtForm({ ...courtForm, surface: event.target.value })} /></label>
               <label>{t.hourlyRate}<input type="number" value={courtForm.hourlyRate} onChange={(event) => setCourtForm({ ...courtForm, hourlyRate: Number(event.target.value) })} /></label>
+              <label>{t.nightRate}<input type="number" value={courtForm.nightRate} onChange={(event) => setCourtForm({ ...courtForm, nightRate: Number(event.target.value) })} /></label>
+              <label>{t.courtKind}<input value={courtForm.courtKind} maxLength={40} onChange={(event) => setCourtForm({ ...courtForm, courtKind: event.target.value })} /></label>
+              <label className="wide">{t.sharedSpace}<input value={courtForm.sharedSpace} maxLength={120} onChange={(event) => setCourtForm({ ...courtForm, sharedSpace: event.target.value.toLowerCase() })} /><small>{t.sharedSpaceHint}</small></label>
               <label>{t.sortOrder}<input type="number" value={courtForm.sortOrder} onChange={(event) => setCourtForm({ ...courtForm, sortOrder: Number(event.target.value) })} /></label>
               <label>{t.status}<select value={courtForm.status} onChange={(event) => setCourtForm({ ...courtForm, status: event.target.value })}><option value="available">{t.statuses.available}</option><option value="maintenance">{t.statuses.maintenance}</option><option value="hidden">{t.statuses.hidden}</option></select></label>
               <label className="wide">{t.notes}<textarea value={courtForm.notes} onChange={(event) => setCourtForm({ ...courtForm, notes: event.target.value })} /></label>
@@ -1874,7 +1920,7 @@ function CouponManager({
               <div className="admin-coupon-preview-wide wide"><b>{t.couponPreview}</b><CouponPreview coupon={form} lang={lang} /></div>
               <label>{t.code}<input placeholder={t.couponCodeHint} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value.trim().toUpperCase() })} /></label>
               <label>{t.cols.coupon}<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-              <label>{t.couponType}<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{couponCategories.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+              <label>{t.couponType}<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{[...new Set([...couponCategories, form.category].filter(Boolean))].map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
               <label>{t.cols.price}<input type="number" value={form.price} onChange={(event) => setForm({ ...form, price: Number(event.target.value) })} /></label>
               <label>{t.totalUses}<input type="number" value={form.totalUses} onChange={(event) => setForm({ ...form, totalUses: Number(event.target.value) })} /></label>
               <label>{t.validityDays}<input type="number" value={form.validityDays} onChange={(event) => setForm({ ...form, validityDays: Number(event.target.value) })} /></label>
@@ -2041,11 +2087,13 @@ function ContentManager({
   );
 }
 
-const couponCategories = ["food", "promotion", "fitness", "fitness-swim", "fitness-hyrox", "swim", "court", "trainer", "tennis", "badminton", "pickleball", "padel", "hyrox", "pilates", "airfit"];
+// Class coupon categories decide which classes a coupon books (class_program metadata.couponCategories).
+const couponCategories = ["food", "promotion", "fitness", "fitness-swim", "fitness-hyrox", "swim", "swim-hyrox", "court", "trainer", "tennis", "badminton", "pickleball", "padel", "hyrox", "hyrox-class", "hyrox-simulation", "pilates", "pilates-private-all", "pilates-private-reformer", "pilates-duo", "pilates-rent-room", "pilates-rent-reformer", "airfit", "airfit-private-1", "airfit-private-2", "airfit-group"];
 // Member package page reads membership_plan / time_pass (tabs) and renewal_option (pause, coupon renewal);
 // reward items (metadata {"cost": coins}) are the coin rewards members redeem. site_setting holds
 // support-contact (Help page) and privacy-policy (PDPA consent, metadata {"version"}).
-const contentTypes = ["membership_plan", "time_pass", "renewal_option", "reward", "site_setting", "service_package", "class_schedule", "home_slide", "live_tv", "feature_screen"];
+// class_program (classes, also edited in Classes) and promotion_deal (weekly deals, also in Promotion).
+const contentTypes = ["membership_plan", "time_pass", "renewal_option", "reward", "site_setting", "class_program", "promotion_deal", "service_package", "class_schedule", "home_slide", "live_tv", "feature_screen"];
 
 function paymentItemLabel(payment: AdminPayment, lang: Lang) {
   if (payment.itemType === "wallet_topup") return lang === "th" ? "เติมเงิน Wallet" : "Wallet top-up";
@@ -2064,8 +2112,8 @@ function CouponPreview({ coupon, lang }: { coupon: Pick<AdminCoupon, "name" | "c
 }
 
 function couponIcon(category: string) {
-  const icons: Record<string, string> = { food: "🍜", promotion: "🛍️", fitness: "💪", "fitness-swim": "🏊", "fitness-hyrox": "🔥", swim: "🏊", court: "🏟️", trainer: "🏋️", tennis: "🎾", badminton: "🏸", pickleball: "🥒", padel: "🎯", hyrox: "🔥", pilates: "🧘", airfit: "🪂" };
-  return icons[category] || "🎟️";
+  const icons: Record<string, string> = { food: "🍜", promotion: "🛍️", fitness: "💪", "fitness-swim": "🏊", "fitness-hyrox": "🔥", swim: "🏊", "swim-hyrox": "🏊", court: "🏟️", trainer: "🏋️", tennis: "🎾", badminton: "🏸", pickleball: "🥒", padel: "🎯", hyrox: "🔥", pilates: "🧘", airfit: "🪂" };
+  return icons[category] || icons[category.split("-")[0]] || "🎟️";
 }
 
 function TrainerManager({

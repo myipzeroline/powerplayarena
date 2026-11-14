@@ -7,6 +7,10 @@ import { expirePendingBookings } from "@/lib/booking-rules";
 import { grantPaidEntitlement } from "@/lib/entitlements";
 import { resolvePaymentItem } from "@/lib/payment-catalog";
 import { findPaymentByRequest, isDuplicateEntry, requestIdPattern } from "@/lib/wallet";
+import { afterBookingPaid, type PaidNotice } from "@/lib/booking-paid";
+import { pushAfterResponse, pushText } from "@/lib/notify";
+import { memberVerification } from "@/lib/ppa-member";
+import { activeDiscount, priceWithDiscount } from "@/lib/promotions";
 
 const schema = z.object({
   bookingNo: z.string().min(4).max(40).optional(),
@@ -48,7 +52,14 @@ export async function POST(req: Request) {
   if (booking && !["hold", "pending_payment"].includes(booking.status)) return NextResponse.json({ message: "รายการนี้ไม่สามารถชำระเงินได้" }, { status: 409 });
   const catalogItem = booking ? null : await resolvePaymentItem(input);
   if (!booking && !catalogItem) return NextResponse.json({ message: "ไม่พบแพ็กเกจที่เปิดขาย กรุณาเลือกรายการใหม่" }, { status: 400 });
-  const amount = Number(booking?.amount ?? catalogItem?.amount ?? 0);
+  // Member-price packages: only after the PPA member number and one-time code (Promotion › Member).
+  const verified = catalogItem?.memberOnly ? await memberVerification(query, user.id) : null;
+  if (catalogItem?.memberOnly && !verified) {
+    return NextResponse.json({ code: "MEMBER_VERIFY_REQUIRED", message: "ยืนยันรหัสสมาชิก PPA และรหัส OTP ก่อนซื้อแพ็กเกจนี้" }, { status: 403 });
+  }
+  // A weekly discount deal the member claimed takes its percent off packages in its scope.
+  const priced = catalogItem ? priceWithDiscount(catalogItem.amount, catalogItem.scope, catalogItem.scope ? await activeDiscount(query, user.id) : null) : null;
+  const amount = Number(booking?.amount ?? priced?.amount ?? 0);
   input.itemName = catalogItem?.itemName || input.itemName;
   input.itemType = catalogItem?.itemType || "booking";
   if (!amount) return NextResponse.json({ message: "ยอดชำระไม่ถูกต้อง" }, { status: 400 });
@@ -86,6 +97,8 @@ export async function POST(req: Request) {
       itemType: input.itemType || (booking ? "booking" : null),
       ...(catalogItem?.contentId ? { contentId: catalogItem.contentId } : {}),
       ...(catalogItem && Object.keys(catalogItem.grant).length ? { grant: catalogItem.grant } : {}),
+      ...(priced?.discount ? { discount: priced.discount } : {}),
+      ...(verified ? { ppaMemberNo: verified.memberNo } : {}),
     };
     const [paymentResult] = await conn.execute(
       "INSERT INTO payments (payment_no, user_id, booking_id, method, amount, status, provider_ref, request_id, metadata, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -103,8 +116,11 @@ export async function POST(req: Request) {
         [user.id, -amount, Math.floor(amount), paymentId, input.itemName || "PPA payment"],
       );
     }
+    let paidNotices: PaidNotice[] = [];
     if (booking && paid) {
       await conn.execute("UPDATE bookings SET status = 'paid' WHERE id = ?", [booking.id]);
+      // A HYROX Series grants its credits; a group owner's court booking tells the group.
+      paidNotices = await afterBookingPaid(conn, booking.id);
     }
     if (!booking && paid) {
       await grantPaidEntitlement(conn, {
@@ -117,7 +133,8 @@ export async function POST(req: Request) {
       });
     }
     await conn.commit();
-    return NextResponse.json({ paymentNo, status: paid ? "paid" : "created" }, { status: 201 });
+    for (const notice of paidNotices) pushAfterResponse(notice.userId, pushText(notice.title, notice.body));
+    return NextResponse.json({ paymentNo, status: paid ? "paid" : "created", amount, ...(priced?.discount ? { discount: priced.discount } : {}) }, { status: 201 });
   } catch (error) {
     await conn.rollback();
     const winner = isDuplicateEntry(error) ? await findPaymentByRequest(conn, user.id, input.requestId) : null;

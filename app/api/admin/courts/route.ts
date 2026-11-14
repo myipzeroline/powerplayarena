@@ -3,6 +3,8 @@ import { z } from "zod";
 import { assertAdminRequest } from "@/lib/admin-auth";
 import { query } from "@/lib/db";
 import { parseJsonBody, validationErrorResponse } from "@/lib/security";
+import { normalizeSharedSpace } from "@/lib/court-space";
+import { clearSharedCache } from "@/lib/shared-cache";
 
 const courtSchema = z.object({
   id: z.coerce.number().optional(),
@@ -12,6 +14,12 @@ const courtSchema = z.object({
   capacity: z.coerce.number().int().min(1).max(40).default(4),
   surface: z.string().trim().max(80).optional().or(z.literal("")),
   hourlyRate: z.coerce.number().min(0).max(999999).optional().nullable(),
+  // Night price (from the sport's night hour); empty = day price x 1.5.
+  nightRate: z.coerce.number().min(0).max(999999).optional().nullable(),
+  // Option members pick inside a zone (Full Court / Half Court): courts of one kind are interchangeable.
+  courtKind: z.string().trim().max(40).optional().or(z.literal("")),
+  // Floor space shared with other courts, e.g. "indoor-left,indoor-right" (lib/court-space.ts).
+  sharedSpace: z.string().trim().max(120).optional().or(z.literal("")),
   sortOrder: z.coerce.number().int().min(0).max(999999).default(0),
   notes: z.string().trim().max(1200).optional().or(z.literal("")),
   status: z.enum(["available", "maintenance", "hidden"]),
@@ -34,9 +42,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return validationErrorResponse(error);
   }
+  if (normalizeSharedSpace(body.sharedSpace) === undefined) return NextResponse.json({ message: "พื้นที่ใช้ร่วมต้องเป็นตัวพิมพ์เล็ก a-z 0-9 - คั่นด้วยจุลภาค เช่น indoor-left,indoor-right" }, { status: 400 });
   try {
     await query(
-      "INSERT INTO courts (sport_id, name, zone, capacity, surface, hourly_rate, sort_order, notes, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO courts (sport_id, name, zone, capacity, surface, hourly_rate, sort_order, notes, status, night_rate, court_kind, shared_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       courtParams(body),
     );
   } catch (error) {
@@ -61,9 +70,10 @@ export async function PUT(request: NextRequest) {
   } catch (error) {
     return validationErrorResponse(error);
   }
+  if (normalizeSharedSpace(body.sharedSpace) === undefined) return NextResponse.json({ message: "พื้นที่ใช้ร่วมต้องเป็นตัวพิมพ์เล็ก a-z 0-9 - คั่นด้วยจุลภาค เช่น indoor-left,indoor-right" }, { status: 400 });
   try {
     await query(
-      "UPDATE courts SET sport_id = ?, name = ?, zone = ?, capacity = ?, surface = ?, hourly_rate = ?, sort_order = ?, notes = ?, status = ? WHERE id = ?",
+      "UPDATE courts SET sport_id = ?, name = ?, zone = ?, capacity = ?, surface = ?, hourly_rate = ?, sort_order = ?, notes = ?, status = ?, night_rate = ?, court_kind = ?, shared_space = ? WHERE id = ?",
       [...courtParams(body), body.id],
     );
   } catch (error) {
@@ -92,8 +102,9 @@ export async function DELETE(request: NextRequest) {
 }
 
 function loadCourts() {
+  clearSharedCache();
   return query(
-    "SELECT c.id, c.sport_id sportId, s.name_th sportName, c.name, c.zone, c.capacity, c.surface, c.hourly_rate hourlyRate, c.sort_order sortOrder, c.notes, c.status FROM courts c JOIN sports s ON s.id = c.sport_id ORDER BY s.sort_order, c.sort_order, c.id LIMIT 300",
+    "SELECT c.id, c.sport_id sportId, s.name_th sportName, c.name, c.zone, c.court_kind courtKind, c.shared_space sharedSpace, c.capacity, c.surface, c.hourly_rate hourlyRate, c.night_rate nightRate, c.sort_order sortOrder, c.notes, c.status FROM courts c JOIN sports s ON s.id = c.sport_id ORDER BY s.sort_order, c.sort_order, c.id LIMIT 300",
   );
 }
 
@@ -108,6 +119,9 @@ function courtParams(body: z.infer<typeof courtSchema>) {
     body.sortOrder,
     body.notes || null,
     body.status,
+    body.nightRate || null,
+    body.courtKind || null,
+    normalizeSharedSpace(body.sharedSpace) ?? null,
   ];
 }
 

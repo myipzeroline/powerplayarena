@@ -28,3 +28,8 @@ export function readSession(purpose: string, value: string): string | null {
     return null;
   }
 }
+
+// Keyed hash with the session secret (one-time codes are stored only as this hash).
+export function keyedHash(purpose: string, value: string) {
+  return createHmac("sha256", secret()).update(`${purpose}:${value}`).digest("hex");
+}

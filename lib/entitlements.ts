@@ -1,5 +1,6 @@
 import type mysql from "mysql2/promise";
 import { legacyMembershipMonths, type CatalogGrant } from "@/lib/package-grant";
+import { grantTrainerBonus } from "@/lib/promotions";
 
 type GrantOptions = {
   amount: number;
@@ -32,6 +33,8 @@ export async function grantPaidEntitlement(connection: mysql.PoolConnection, opt
     return;
   }
 
+  // Promotion "เทรนฟรี 2 ชั่วโมง": the member's first Personal Trainer purchase brings free hours.
+  if (type === "trainer") await grantTrainerBonus(connection, options.userId, options.paymentId || null);
   const uses = grant.uses !== undefined ? grant.uses : type === "time_pass" ? null : entitlementUses(options.itemName);
   const days = grant.days ?? entitlementDays(type);
   const metadata = { amount: options.amount, source: "payment", ...(grant.services ? { services: grant.services } : {}) };

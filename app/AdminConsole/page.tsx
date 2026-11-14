@@ -17,7 +17,7 @@ type AdminConsolePageProps = {
   searchParams: Promise<{ key?: string | string[]; report?: string | string[] }>;
 };
 
-export const adminConsoleSections = ["dashboard", "members", "staff", "roles", "reports", "content", "coupons", "bookings", "scanner", "trainers", "audit", "security", "system", "analysis"] as const;
+export const adminConsoleSections = ["dashboard", "members", "staff", "roles", "reports", "content", "coupons", "bookings", "rank", "classes", "promotions", "bigscreen", "scanner", "trainers", "audit", "security", "system", "analysis"] as const;
 export type AdminConsoleSection = (typeof adminConsoleSections)[number];
 
 function readSingle(value: string | string[] | undefined) {
@@ -75,7 +75,7 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
     ),
     allowedQuery<AdminConsoleData["trainers"][number]>(["trainers.manage","reports.view"], "SELECT id, slug, name, nickname, role, avatar, image_url imageUrl, experience, zodiac, birth_year birthYear, blood_type bloodType, contact_phone contactPhone, bio, CAST(specialties AS CHAR) specialties, CAST(packages AS CHAR) packages, CAST(weekly_schedule AS CHAR) weeklySchedule, social_line socialLine, start_price startPrice, CAST(certifications AS CHAR) certifications, active, sort_order sortOrder FROM trainers ORDER BY active DESC, sort_order, id DESC LIMIT 120",
     ),
-    allowedQuery<AdminConsoleData["courts"][number]>(["bookings.manage","reports.view"], "SELECT c.id, c.sport_id sportId, s.name_th sportName, c.name, c.zone, c.capacity, c.surface, c.hourly_rate hourlyRate, c.sort_order sortOrder, c.notes, c.status FROM courts c JOIN sports s ON s.id = c.sport_id ORDER BY s.sort_order, c.sort_order, c.id LIMIT 300",
+    allowedQuery<AdminConsoleData["courts"][number]>(["bookings.manage","reports.view"], "SELECT c.id, c.sport_id sportId, s.name_th sportName, c.name, c.zone, c.court_kind courtKind, c.shared_space sharedSpace, c.capacity, c.surface, c.hourly_rate hourlyRate, c.night_rate nightRate, c.sort_order sortOrder, c.notes, c.status FROM courts c JOIN sports s ON s.id = c.sport_id ORDER BY s.sort_order, c.sort_order, c.id LIMIT 300",
     ),
     allowedQuery<Omit<AdminConsoleData["staff"][number], "permissionCodes"> & { permissionCodes: string }>(["staff.manage"], "SELECT s.id, s.username, s.display_name displayName, s.email, s.phone, s.status, s.role_id roleId, r.code roleCode, r.name_th roleNameTh, r.name_en roleNameEn, s.created_at createdAt, COALESCE(GROUP_CONCAT(p.code ORDER BY p.code SEPARATOR ','), '') permissionCodes FROM admin_staff s JOIN admin_roles r ON r.id = s.role_id LEFT JOIN admin_role_permissions rp ON rp.role_id = r.id LEFT JOIN admin_permissions p ON p.id = rp.permission_id WHERE s.status <> 'deleted' GROUP BY s.id, s.username, s.display_name, s.email, s.phone, s.status, s.role_id, r.code, r.name_th, r.name_en, s.created_at ORDER BY s.id DESC",
     ),

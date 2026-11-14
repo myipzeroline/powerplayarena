@@ -5,6 +5,9 @@ import { listGroups } from "@/lib/groups";
 import { promptPayTargetValid } from "@/lib/promptpay";
 import { checkRateLimit, clientIp } from "@/lib/security";
 import { sharedCache } from "@/lib/shared-cache";
+import { memberTierFor, memberTierSettings } from "@/lib/member-tier";
+import { ratingSettings, tierFor } from "@/lib/rank";
+import { activeDiscount } from "@/lib/promotions";
 
 // The catalog is the same for every member: read once a minute per server, not on every app open.
 const catalogTtlMs = 60_000;
@@ -21,7 +24,7 @@ export async function GET() {
   } catch (error) {
     return authErrorResponse(error);
   }
-  const [wallet, sports, bookings, coupons, expiredCoupons, trainers, groups, notifications, contentItems, memberships, membershipPauses, entitlements, pendingPayments, walletLedger, consent, visits] = await Promise.all([
+  const [wallet, sports, bookings, coupons, expiredCoupons, trainers, groups, notifications, contentItems, memberships, membershipPauses, entitlements, pendingPayments, walletLedger, consent, visits, spendRows, ratingRows, settings, weeklyDiscount] = await Promise.all([
     query<{ balance: number; coinBalance: number; pointBalance: number }>(
       "SELECT balance, coin_balance coinBalance, point_balance pointBalance FROM wallet_accounts WHERE user_id = ? LIMIT 1",
       [user.id],
@@ -60,7 +63,17 @@ export async function GET() {
     query<{ acceptedAt: string | null; version: string | null }>("SELECT pdpa_accepted_at acceptedAt, pdpa_version version FROM users WHERE id = ? LIMIT 1", [user.id]),
     // Visit history: recorded when staff scan the member's QR (admin QR verify).
     query("SELECT id, purpose, title, created_at createdAt FROM member_visits WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20", [user.id]),
+    // Member level (Visit, Gold, Platinum, Wisdom): money spent in the last 12 months. A wallet top-up
+    // is not spending; the purchase made with the credit is.
+    query<{ spend: number }>("SELECT COALESCE(SUM(amount), 0) spend FROM payments WHERE user_id = ? AND status = 'paid' AND paid_at > NOW() - INTERVAL 365 DAY AND COALESCE(JSON_VALUE(metadata, '$.kind'), '') <> 'wallet_topup'", [user.id]),
+    // Skill Rating Matrix: the member's Buffet Rank rating per sport.
+    query<{ sportId: number; slug: string; name: string; icon: string; rating: number; games: number; wins: number; losses: number }>("SELECT pr.sport_id sportId, s.slug, s.name_th name, s.icon, pr.rating, pr.games, pr.wins, pr.losses FROM player_ratings pr JOIN sports s ON s.id = pr.sport_id WHERE pr.user_id = ? ORDER BY s.sort_order LIMIT 20", [user.id]),
+    catalog("member-settings", "SELECT slug, CAST(metadata AS CHAR) metadata FROM app_content_items WHERE content_type = 'site_setting' AND slug IN ('member-tiers','skill-rating')") as Promise<{ slug: string; metadata: string | null }[]>,
+    // Promotion: the weekly discount this member claimed (prices in the app show it; checkout applies it).
+    activeDiscount((sql, params) => query(sql, params), user.id),
   ]);
+  const setting = (slug: string) => settings.find((row) => row.slug === slug)?.metadata;
+  const skill = ratingSettings(setting("skill-rating"));
 
   return NextResponse.json({
     user,
@@ -80,6 +93,10 @@ export async function GET() {
     walletLedger,
     consent: consent[0] ?? { acceptedAt: null, version: null },
     visits,
+    memberTier: memberTierFor(Number(spendRows[0]?.spend || 0), memberTierSettings(setting("member-tiers"))),
+    skillRatings: ratingRows.map((row) => ({ ...row, rating: Number(row.rating), tier: tierFor(Number(row.rating), skill.tiers).name })),
+    skillTiers: skill.tiers,
+    weeklyDiscount,
     // The wallet offers "pay / attach slip" only when the PromptPay QR can be shown.
     promptPayEnabled: promptPayTargetValid(process.env.PROMPTPAY_ID || ""),
   });

@@ -672,7 +672,7 @@ test("the scheduled job needs the secret", async () => {
     assert.equal((await call("Bearer wrong-secret")).status, 401);
     const ok = await call("Bearer cron-secret-for-tests-0123456789");
     assert.equal(ok.status, 200);
-    assert.deepEqual(await ok.json(), { cancelled: 0, reminders: 0 });
+    assert.deepEqual(await ok.json(), { cancelled: 0, reminders: 0, rank: 0, classes: 0, groupAwards: 0 });
   } finally {
     if (saved === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = saved;

@@ -4,6 +4,7 @@ import { pool } from "@/lib/db";
 import { assertSameOrigin, checkRateLimit, clientIp, readRequestBody, secureResponse, validationErrorResponse } from "@/lib/security";
 import { detectImageType, removeSlip, saveSlip, SLIP_MAX_BYTES } from "@/lib/slips";
 import { isDuplicateEntry } from "@/lib/wallet";
+import { linkedCourts, placeholders } from "@/lib/court-schedule";
 
 const json = (body: unknown, status = 200) => secureResponse(NextResponse.json(body, { status }));
 type Connection = Awaited<ReturnType<typeof pool.getConnection>>;
@@ -34,15 +35,18 @@ async function holdBookingForSlip(conn: Connection, bookingId: number, userId: n
   if (!held) {
     if (!["hold", "pending_payment", "expired"].includes(booking.status) || !Number(booking.notEnded)) return false;
     if (booking.courtId) {
+      // Courts sharing the floor (indoor basketball and volleyball) count as the same slot.
+      const linked = await linkedCourts(async (sql, params) => (await conn.execute(sql, params as never[]))[0] as unknown[], [Number(booking.courtId)]);
+      const one = linked.length <= 1;
       const [taken] = await conn.execute(
-        "SELECT id FROM bookings WHERE court_id = ? AND id <> ? AND (status IN ('paid','checked_in') OR (status IN ('hold','pending_payment') AND (expires_at IS NULL OR expires_at > NOW()))) AND starts_at < ? AND ends_at > ? LIMIT 1 FOR UPDATE",
-        [booking.courtId, booking.id, booking.endsAt, booking.startsAt],
+        `SELECT id FROM bookings WHERE ${one ? "court_id = ?" : `court_id IN (${placeholders(linked.length)})`} AND id <> ? AND (status IN ('paid','checked_in') OR (status IN ('hold','pending_payment') AND (expires_at IS NULL OR expires_at > NOW()))) AND starts_at < ? AND ends_at > ? LIMIT 1 FOR UPDATE`,
+        [...(one ? [booking.courtId] : linked), booking.id, booking.endsAt, booking.startsAt],
       );
       if ((taken as unknown[]).length) return false;
       // A court staff blocked after the hold expired (maintenance, an event) is not re-reserved either.
       const [blocked] = await conn.execute(
-        "SELECT id FROM court_blocks WHERE court_id = ? AND cancelled_at IS NULL AND starts_at < ? AND ends_at > ? LIMIT 1 FOR UPDATE",
-        [booking.courtId, booking.endsAt, booking.startsAt],
+        `SELECT id FROM court_blocks WHERE ${one ? "court_id = ?" : `court_id IN (${placeholders(linked.length)})`} AND cancelled_at IS NULL AND starts_at < ? AND ends_at > ? LIMIT 1 FOR UPDATE`,
+        [...(one ? [booking.courtId] : linked), booking.endsAt, booking.startsAt],
       );
       if ((blocked as unknown[]).length) return false;
     }

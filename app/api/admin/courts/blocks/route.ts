@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminSessionCookieName, assertAdminRequest, getAdminIdentity } from "@/lib/admin-auth";
 import { courtBlockSchema, type CourtBlockInput } from "@/lib/court-blocks";
-import { takenBookingAs } from "@/lib/court-schedule";
-import { pool } from "@/lib/db";
+import { linkedCourts, placeholders, takenBookingAs } from "@/lib/court-schedule";
+import { pool, query } from "@/lib/db";
 import { parseJsonBody, secureResponse, validationErrorResponse } from "@/lib/security";
 
 const json = (body: unknown, status = 200) => secureResponse(NextResponse.json(body, { status }));
@@ -22,17 +22,21 @@ export async function POST(request: NextRequest) {
   }
   const startsAt = `${input.date} ${input.from}:00`;
   const endsAt = `${input.date} ${input.to}:00`;
+  // A court sharing its floor (indoor basketball and volleyball): bookings of those courts overlap too.
+  const linked = await linkedCourts((sql, params) => query(sql, params), [input.courtId]);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [courts] = await conn.execute("SELECT id FROM courts WHERE id = ? FOR UPDATE", [input.courtId]);
-    if (!(courts as unknown[]).length) {
+    const [courts] = linked.length > 1
+      ? await conn.execute(`SELECT id FROM courts WHERE id IN (${placeholders(linked.length)}) ORDER BY id FOR UPDATE`, linked)
+      : await conn.execute("SELECT id FROM courts WHERE id = ? FOR UPDATE", [input.courtId]);
+    if (!(courts as { id: number }[]).some((court) => Number(court.id) === input.courtId)) {
       await conn.rollback();
       return json({ message: "ไม่พบสนาม" }, 404);
     }
     const [overlapping] = await conn.execute(
-      `SELECT b.booking_no bookingNo, DATE_FORMAT(b.starts_at, '%Y-%m-%d %H:%i:%s') startsAt, COALESCE(b.guest_name, u.display_name) name FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.court_id = ? AND (${takenBookingAs("b")}) AND b.starts_at < ? AND b.ends_at > ? FOR UPDATE`,
-      [input.courtId, endsAt, startsAt],
+      `SELECT b.booking_no bookingNo, DATE_FORMAT(b.starts_at, '%Y-%m-%d %H:%i:%s') startsAt, COALESCE(b.guest_name, u.display_name) name FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.court_id IN (${placeholders(linked.length)}) AND (${takenBookingAs("b")}) AND b.starts_at < ? AND b.ends_at > ? FOR UPDATE`,
+      [...linked, endsAt, startsAt],
     );
     if ((overlapping as unknown[]).length) {
       await conn.rollback();

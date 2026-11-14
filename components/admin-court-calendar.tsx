@@ -6,7 +6,8 @@ import { AdminDialog } from "@/components/admin-dialog";
 import { useAdminFeedback } from "@/components/admin-feedback";
 import { AdminNotice } from "@/components/admin-notice";
 import type { NoticeTone } from "@/lib/admin-notices";
-import { rateForSlot } from "@/lib/court-pricing";
+import { rateCard, rateForSlot } from "@/lib/court-pricing";
+import { linkedCourtIds } from "@/lib/court-space";
 
 // Court calendar for the counter (Bookings tab): one day, courts × opening hours. Staff book a free
 // slot for a member or a walk-in guest (once or weekly, pay now or later), take payment, check in,
@@ -14,7 +15,7 @@ import { rateForSlot } from "@/lib/court-pricing";
 
 type Lang = "th" | "en";
 type Method = "cash" | "card" | "promptpay";
-type CalendarCourt = { id: number; name: string; sportId: number; sportName: string; status: string; capacity?: number | string | null; hourlyRate?: number | string | null; baseRate?: number | string | null };
+type CalendarCourt = { id: number; name: string; sportId: number; sportName: string; status: string; capacity?: number | string | null; hourlyRate?: number | string | null; courtNightRate?: number | string | null; baseRate?: number | string | null; nightRate?: number | string | null; nightFrom?: number | string | null; sharedSpace?: string | null };
 type CalendarBooking = { bookingNo: string; courtId: number; startsAt: string; endsAt: string; status: string; name: string; phone: string | null; guest: boolean; amount: number | string; title: string; seriesKey: string | null; paymentNo: string | null };
 type CalendarBlock = { id: number; courtId: number; startsAt: string; endsAt: string; reason: string };
 type CalendarDay = { date: string; courts: CalendarCourt[]; bookings: CalendarBooking[]; blocks: CalendarBlock[] };
@@ -23,7 +24,9 @@ type MemberHit = { id: number; displayName: string; memberCode: string; phone: s
 type Cell =
   | { kind: "free"; hour: number }
   | { kind: "booking"; from: number; to: number; booking: CalendarBooking }
-  | { kind: "block"; from: number; to: number; block: CalendarBlock };
+  | { kind: "block"; from: number; to: number; block: CalendarBlock }
+  // Taken on a court sharing this court's floor (the indoor basketball court and volleyball).
+  | { kind: "shared"; from: number; to: number; court: CalendarCourt; key: string };
 type Dialog =
   | { kind: "book"; courtId: number; time: string }
   | { kind: "booking"; booking: CalendarBooking }
@@ -46,7 +49,7 @@ const th = {
   free: (time: string, court: string) => `ว่าง ${time} ${court}, จอง`,
   closedCourt: "ปิดปรับปรุง", past: "ผ่านเวลาแล้ว",
   statuses: { paid: "ชำระแล้ว", checked_in: "เช็คอินแล้ว", pending_payment: "รอชำระ", hold: "รอชำระ" } as Record<string, string>,
-  blocked: "บล็อก", guest: "ลูกค้าทั่วไป", member: "สมาชิก", legend: "สัญลักษณ์",
+  blocked: "บล็อก", shared: "ใช้พื้นที่ร่วม", guest: "ลูกค้าทั่วไป", member: "สมาชิก", legend: "สัญลักษณ์",
   summary: (bookings: number, waiting: number, blocks: number) => `การจอง ${bookings} · รอชำระ ${waiting} · บล็อก ${blocks}`,
   bookKicker: "จองจากเคาน์เตอร์", customer: "ลูกค้า",
   searchMember: "ค้นหาสมาชิก", searchHint: "ชื่อ รหัสสมาชิก หรือเบอร์โทร อย่างน้อย 2 ตัวอักษร",
@@ -88,7 +91,7 @@ const en: Copy = {
   free: (time, court) => `Free ${time} ${court}, book`,
   closedCourt: "Maintenance", past: "Past",
   statuses: { paid: "Paid", checked_in: "Checked in", pending_payment: "Awaiting payment", hold: "Awaiting payment" },
-  blocked: "Blocked", guest: "Walk-in guest", member: "Member", legend: "Legend",
+  blocked: "Blocked", shared: "Shared floor", guest: "Walk-in guest", member: "Member", legend: "Legend",
   summary: (bookings, waiting, blocks) => `${bookings} bookings · ${waiting} awaiting payment · ${blocks} blocks`,
   bookKicker: "Counter booking", customer: "Customer",
   searchMember: "Find a member", searchHint: "Name, member code or phone, at least 2 characters",
@@ -148,7 +151,8 @@ const money = (value: number | string, lang: Lang) => Number(value || 0).toLocal
 const dayLabel = (date: string, lang: Lang, long = true) => new Intl.DateTimeFormat(lang === "th" ? "th-TH" : "en-GB", long ? { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" } : { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
 const clock = (stamp: string) => stamp.slice(11, 16);
 const capacityOf = (court?: CalendarCourt) => Math.max(1, Math.min(20, Number(court?.capacity) || 20));
-const priceOf = (court: CalendarCourt | undefined, time: string, hours: number) => (court ? rateForSlot(Number(court.baseRate || 0), time, hours, Number(court.hourlyRate || 0) || null) : 0);
+// Same price as the member app: the court's day or night rate for each hour (lib/court-pricing.ts).
+const priceOf = (court: CalendarCourt | undefined, time: string, hours: number) => (court ? rateForSlot(rateCard({ baseRate: court.baseRate, nightRate: court.nightRate, nightFrom: court.nightFrom }, { hourlyRate: court.hourlyRate, nightRate: court.courtNightRate }), time, hours) : 0);
 const tone = (status: string) => (status === "paid" ? "paid" : status === "checked_in" ? "in" : "held");
 
 // Where a "YYYY-MM-DD HH:MM:SS" stamp falls on `date`'s timeline, in hours.
@@ -159,11 +163,17 @@ function position(stamp: string, date: string) {
   return Number(stamp.slice(11, 13)) + Number(stamp.slice(14, 16)) / 60;
 }
 
-// One court's row: bookings and blocks span their hours, every other opening hour is a free cell.
-function rowCells(courtId: number, day: CalendarDay): Cell[] {
+// One court's row: bookings and blocks span their hours (also those of courts sharing its floor, shown
+// as "ใช้พื้นที่ร่วม"), every other opening hour is a free cell.
+export function rowCells(courtId: number, day: CalendarDay): Cell[] {
+  const linked = new Set(linkedCourtIds([courtId], day.courts.map((court) => ({ id: court.id, sharedSpace: court.sharedSpace }))).filter((id) => id !== courtId));
+  const courtOf = (id: number) => day.courts.find((court) => court.id === id);
+  const shared = (id: number, key: string, startsAt: string, endsAt: string) => ({ booking: null, block: null, shared: { court: courtOf(id)!, key }, start: position(startsAt, day.date), end: position(endsAt, day.date) });
   const events = [
-    ...day.bookings.filter((booking) => booking.courtId === courtId).map((booking) => ({ booking, block: null, start: position(booking.startsAt, day.date), end: position(booking.endsAt, day.date) })),
-    ...day.blocks.filter((block) => block.courtId === courtId).map((block) => ({ booking: null, block, start: position(block.startsAt, day.date), end: position(block.endsAt, day.date) })),
+    ...day.bookings.filter((booking) => booking.courtId === courtId).map((booking) => ({ booking, block: null, shared: null, start: position(booking.startsAt, day.date), end: position(booking.endsAt, day.date) })),
+    ...day.blocks.filter((block) => block.courtId === courtId).map((block) => ({ booking: null, block, shared: null, start: position(block.startsAt, day.date), end: position(block.endsAt, day.date) })),
+    ...day.bookings.filter((booking) => linked.has(booking.courtId) && courtOf(booking.courtId)).map((booking) => shared(booking.courtId, `shared-${booking.bookingNo}`, booking.startsAt, booking.endsAt)),
+    ...day.blocks.filter((block) => linked.has(block.courtId) && courtOf(block.courtId)).map((block) => shared(block.courtId, `shared-block-${block.id}`, block.startsAt, block.endsAt)),
   ]
     .map((event) => ({ ...event, from: Math.max(OPENS, Math.floor(event.start)), to: Math.min(CLOSES, Math.ceil(event.end)) }))
     .filter((event) => event.to > event.from)
@@ -174,7 +184,9 @@ function rowCells(courtId: number, day: CalendarDay): Cell[] {
     const from = Math.max(event.from, hour);
     if (event.to <= from) continue;
     for (; hour < from; hour += 1) cells.push({ kind: "free", hour });
-    cells.push(event.booking ? { kind: "booking", from, to: event.to, booking: event.booking } : { kind: "block", from, to: event.to, block: event.block! });
+    cells.push(event.booking ? { kind: "booking", from, to: event.to, booking: event.booking }
+      : event.shared ? { kind: "shared", from, to: event.to, court: event.shared.court, key: event.shared.key }
+        : { kind: "block", from, to: event.to, block: event.block! });
     hour = event.to;
   }
   for (; hour < CLOSES; hour += 1) cells.push({ kind: "free", hour });
@@ -380,6 +392,14 @@ function CourtRow({ court, day, lang, now, t, onFree, onBooking, onBlock }: { co
         }
         const span = cell.to - cell.from;
         const style = { gridColumn: `span ${span}` };
+        if (cell.kind === "shared") {
+          return (
+            <span className="cal-shared" data-hours={span} key={cell.key} style={style} title={`${t.shared} · ${cell.court.sportName} · ${cell.court.name}`}>
+              <b>{t.shared}</b>
+              <span>{cell.court.sportName}</span>
+            </span>
+          );
+        }
         if (cell.kind === "block") {
           const time = `${clock(cell.block.startsAt)}–${clock(cell.block.endsAt)}`;
           return (

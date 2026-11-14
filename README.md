@@ -503,3 +503,195 @@ No migration.
   method, cancelling with a reason, saving a booking or a block).
 - **Lost connection:** back-office requests that cannot reach the server now say so, instead of
   showing nothing.
+
+## Release 2026-11-14: PPA app analysis, items 1–5 (pages 1–13)
+
+Implements the comparison document "เอกสารวิเคราะห์เปรียบเทียบฟังก์ชันและแนวทางการพัฒนา Line OA", pages 1–13:
+Big Screen Live, Buffet Rank and Open Run with ELO ratings and automatic pairing, court booking with a
+week strip, an hourly grid and day/night prices, the shared indoor court (Cross-Sport Conflict Check),
+the Fitness page (Package / Coupon with Extra), HYROX (Simulation · Series · Class), the class pages of
+Airfit and Pilates (page 7 and 13 designs), member levels, the skill rating matrix and transaction history.
+Decisions are in `docs/superpowers/plans/2026-11-14-ppa-app-analysis-1-13.md`.
+
+**1. Database migration (required before the new build)**
+
+Back up (`npm run db:backup`), run `npm run db:init` on staging, check `SHOW WARNINGS`, then production,
+then deploy the build. It adds:
+
+- `sports.night_rate`, `night_from` (16), `open_hour` (8), `close_hour` (21); `courts.night_rate`,
+  `court_kind`, `shared_space`; `bookings.class_key`, `user_coupon_id`, `metadata`.
+- Tables `screen_programs`, `rank_rooms`, `rank_sessions`, `rank_entries`, `rank_games`,
+  `player_ratings`, `group_awards`.
+- One-time changes (each behind a `schema_markers` row, so they never repeat):
+  - `court-day-night-v1`: basketball and volleyball 800 day / 1,200 night, pickleball 180 / 250 —
+    only for sports still at their seeded rate.
+  - `shared-indoor-court-v1`: basketball "สนาม 1" becomes "อินดอร์ Full Court" (Indoor, 800/1,200,
+    space `indoor-left,indoor-right`), "สนาม 2" becomes "เอาท์ดอร์ 3x3" (200/400); new "อินดอร์ Half
+    Court A/B" (400/600, one half each); volleyball "สนาม 1" becomes the same indoor floor and volleyball
+    "สนาม 2" is hidden (unless it has bookings to come). Courts an administrator already configured
+    (a rate or a shared space set) are not touched.
+  - `seed-courts`: the starting courts are created once, so renamed courts are never re-created.
+- Insert-only seeds: Buffet Rank rooms (badminton มือใหม่ court 7 and ฝึกหน้าบ้าน court 8 on, พอตัว and
+  แข่งขัน off; basketball Open Run 3x3 and 5x5), class programs (HYROX Simulation 1,300, Series 4/8/12
+  weeks 3,500/6,500/9,000, HYROX Class; Airfit Private 1:1, 1:2, Group; Pilates Private 1/1 All,
+  1/1 Reformer, Duo 1:2, Rent Room, Reformer Group), class coupon packs at the design's prices, the
+  HYROX Simulation credit (off, granted by Series only) and the settings `skill-rating` and
+  `member-tiers` (off: read by the server).
+- Member booking hours become 08:00–21:00 and the night price starts at 16:00 for every sport (the
+  counter calendar keeps 08:00–23:00). Change them per sport in Bookings → "ราคากลางวัน/กลางคืน".
+
+**2. What members see**
+
+- **Home:** the Big Screen Live banner shows what is on now (LIVE) and next, with the screen zone.
+- **Big Screen Live** (`livetv`): today / tomorrow tabs, time or "LIVE ตอนนี้", the zone badge (ZONE A,
+  ZONE B, ARENA). Programs come from the back office only; nothing is invented.
+- **Sport page** (Quick Booking, Book a court): tabs for booking (one per zone, e.g. Indoor / Outdoor
+  3x3, with Full / Half Court), Buffet Rank or Open Run when the sport has rooms, and the sport's groups.
+  - Price card with day and night rates, the week strip (7 days) and an hourly grid with the price on
+    each button (☀ day, 🌙 night). A court shared with another sport shows "ไม่ว่าง · วอลเลย์บอล" when
+    that sport booked it. Multi-court sports list each court with a status light (green free, orange
+    booked, grey in use / closed) and "สนามไหนก็ได้" (the server books the first free court).
+  - Tap a time, choose 1–4 hours, then "ยืนยันและชำระเงิน" (hold 15 minutes, then the usual payment).
+- **Buffet Rank / Open Run:** my level and rating, rooms by skill level with the price per person, the
+  times of the chosen day and places left (e.g. "เหลือ 7 / 16 ที่"), the refund rule, join and pay,
+  players, pairs (who is on court, reserves, queue) and today's winners.
+- **Groups tab:** create a group of the sport, today's ranking, my groups, other groups and the rules.
+  When a group owner pays for a court, the members are told the time automatically.
+- **Fitness** (GYMNOS → FITNESS, rich menu Packages): Package and Coupon tabs; Package lists TIME and
+  MONTHLY; every package has "Extra ▾" with +Swim / +HYROX and the extra price. Pausing a package and
+  renewing coupons are one link below.
+- **HYROX:** Simulation (times all day, 1,300 per session or a Series credit), Series (4/8/12 weeks with
+  Simulation credits, choose the start day and time), Class (my vouchers, packs, weekly timetable).
+  **Airfit** (Private 1:1 / 1:2, Class with instructors by time) and **Pilates** (Private / Group Class)
+  book with vouchers: one use per booking, returned when cancelled at least 30 minutes before.
+- **Profile → ระดับสมาชิก & ฝีมือ:** level (Visit, Gold, Platinum, Wisdom) from money spent in the last
+  12 months with the way to the next level, Coins and points, and the skill rating per sport.
+  **ประวัติธุรกรรม:** every payment of every channel, top-ups, refunds and Coins, 30 per page.
+
+**3. Back office**
+
+- **Buffet Rank** (bookings.manage): the day's sessions; players in payment order; pairs; "ทีม X ชนะ"
+  records a game and moves every player's rating (ELO, K 32, 48 for the first 10 games); undo the last
+  game; pair again; finish (pays Coins to places 1–3, e.g. 5/3/2); cancel with a reason (every paid
+  player is refunded to app credit and the court block is lifted). Rooms: level, court, price, places,
+  minimum, times, days, prize. Leaderboard per sport.
+- **Big Screen** (content.manage): add, edit and take programs off the guide; optional English title.
+- **Bookings:** day/night prices and member hours per sport; courts have a night rate, a kind (Full /
+  Half Court) and a shared space (`indoor-left,indoor-right`). The counter calendar uses the same prices
+  and shows an hour taken on a court sharing the floor as "ใช้พื้นที่ร่วม · <sport>"; counter bookings and
+  court blocks are refused there too.
+- **App Content:** `class_program` items (times, places, coupon categories, instructors) and the
+  `skill-rating` / `member-tiers` settings are checked before saving.
+
+**4. Scheduled job**
+
+`POST /api/cron/run` now also pairs Buffet Rank sessions from 60 minutes before the start, closes them
+10 minutes before (cancelling and refunding a session short of players) and pays yesterday's group
+Coins once. Without cron, opening the Buffet Rank tab or the back office runs the pairing at most once a
+minute. Keep the cron every 10 minutes so sessions close on time.
+
+**5. Before opening**
+
+1. Review the defaults the document does not state: Half Court 400/600, the member level thresholds
+   (Gold 20,000, Platinum 60,000, Wisdom 150,000 ฿ in 12 months) and their benefits, the skill tiers
+   (ฝึกหน้าบ้าน 1,050, พอตัว 1,150, แข่งขัน 1,300), Buffet Rank prizes (5/3/2 Coins), class times and
+   places, and the HYROX Class times.
+2. Add coupon packs for Airfit Private 1:2 and Pilates 1/1 Reformer, Duo and Rent Room in Coupons
+   (category = the program's `couponCategories`, metadata `{"program":"<slug>","label":"10 ครั้ง"}`);
+   the design shows no prices for them.
+3. Add this week's programs in Big Screen.
+4. Card and LINE Pay online payments need a payment gateway contract; members pay with app credit or
+   PromptPay as before, and staff take cash or card at the counter.
+
+## Release 2026-11-14 (b): แก้ไข app PPA part 6–12
+
+Implements "แก้ไข app ppa part 6-12" (18 pages): Fitness and Swim packages and coupons with the QR payment
+page (แก้ 6–7), HYROX Simulation / Series / Class (แก้ 8), Pilates Private and Group Class (แก้ 9), Airfit
+Private and Class (แก้ 10), the free Service Classes with the weekly class timetable (แก้ 11) and Promotion
+with weekly deals and PPA Member prices (แก้ 12). Decisions are in
+`docs/superpowers/plans/2026-11-14-ppa-app-part-6-12.md`.
+
+**1. Database migration (required before the new build)**
+
+Back up, run `npm run db:init` on staging (check `SHOW WARNINGS`), then production, then deploy. It adds:
+
+- `bookings.trainer_id` (the instructor of a private class) and `bookings.resource_code` (the room or
+  machine of a rental), with an index on `(trainer_id, starts_at)`.
+- Tables `ppa_members` (6-digit PPA member number, name, mobile, status, expiry), `member_otps`
+  (one-time codes, kept only as a keyed hash) and `promotion_claims` (weekly deals taken, unique per
+  member, deal and week).
+- Insert-only seeds at the document's prices: the Swim page packages (TIME 200/1,000, MONTHLY
+  2,000/10,885/19,200, each with Swim + Fitness / Swim + Hyrox) and Swim coupons (10/30/60/120);
+  coupon packs for Pilates 1/1 Reformer, Duo 1:2, Rent Private Room (700), Rent Reformer (400),
+  Reformer Group (790 … 50 ครั้ง 22,000 Grand Opening) and Airfit Private 1:2; the class "Pilates Rent
+  Reformer" (machines 01–10); five free Service Classes (Yoga, Zumba, K-pop, Cover Dance, Circuit) on a
+  weekly timetable; three weekly deals and three Member packages (5,000 ฿/month); the weekly free
+  Fitness coupon (off: granted, never sold).
+- One-time update `ppa-part-6-12-v1` (each statement only touches rows still carrying their seeded
+  values): HYROX Class 10 places every hour 08:00–20:00; Airfit instructor "ครูมายด์"; Pilates Reformer
+  Group with instructors 01/02/03 and a 3-person minimum; Rent Room as Private Room 01–03 in 1.5-hour
+  rounds 08:00–23:00; the notes of 1/1 Reformer and Duo; timetable names; Fitness 12 months listed after
+  1 and 6 months; the old Pilates Group 10 pack (8,500) switched off.
+
+**2. What members see**
+
+- **Paying:** tapping a price opens "สแกนชำระเงิน" at once — the amount, the item, the PromptPay QR of PPA
+  Power Play Sport Club, "QR หมดอายุใน mm:ss" and "บันทึกรูป QR", then the slip. A package QR lasts 15
+  minutes and "สร้าง QR ใหม่" issues another for the same request; a court or class booking follows its
+  15-minute hold. When the app credit covers the amount the member chooses credit or PromptPay first.
+- **Fitness / Swim** (GYMNOS): Package (TIME · รายครั้ง, MONTHLY · รายเดือน) and Coupon (10/30/60/120 ใบ,
+  "ใช้งานได้ 2 เดือน · เฉลี่ย 160 ฿/วัน", 120 = BEST SELLER). Each has "Extra" with the bundles
+  ("Fitness + Swim 2,000 + 700 ฿ → 2,700 ฿"; on Swim: Swim + Fitness / Swim + Hyrox).
+- **HYROX:** Simulation — pick a day and time, then pay (1,300). Series — choose 4/8/12 weeks first (a
+  green "✓ เลือก … แล้ว" note), then the start day and time, then pay. Class — buy a coupon first, then
+  book a time on the class timetable (x/10, full times cannot be tapped).
+- **Pilates:** choose Private or Group Class. Private has 1/1 All · 1/1 Reformer · Duo 1:2 · Rent Room:
+  buy a coupon → "เลือกผู้สอน — ไปหน้าเทรนเนอร์" (the trainer page lists who teaches Pilates; a tap
+  picks and returns) → day and time (only times that instructor is free). Rent Room: Private Room
+  (room 01–03, 1.5-hour rounds) or Reformer (machine 01–10, 1 hour). Group Class: coupons, instructors
+  by time (01 ครูมายด์ 08–12 · 02 ครูเบล 12–16 · 03 ครูน้ำ 16–21), x/10, "ขั้นต่ำ 3 คน". Every page says
+  "มีคูปองถึงจะจองเวลาได้" and "ซื้อแล้วคูปองจะเก็บใน คูปองของฉัน".
+- **Airfit:** Private (1:1 / 1:2 — coupon → instructor → day → time) and Class (coupon → instructors by
+  time → day → time, x/12, usable with Pilates Reformer).
+- **Service Class:** Yoga · Zumba · K-pop · Cover Dance · Circuit and "ตารางคลาส 30 วัน". Free for an
+  Active Member (a package or time pass in force at the class time), 20 places, saved in "การจองของฉัน".
+  **ตารางคลาสประจำสัปดาห์:** every group class (with HYROX, Pilates, Airfit) by day; a class chip lists
+  its days; tapping a time opens its booking page on the next such day.
+- **Promotion:** ดีลประจำสัปดาห์ — "รับดีล" for 10% off every Fitness · Swim · Pilates · Airfit package
+  this week (prices in the app show it, checkout charges it), "รับดีล" for a free Fitness coupon once the
+  member has checked in on 3 days this week, "จองเลย" for 2 free hours with the first Personal Trainer
+  purchase (added automatically). Member — unlimited Swim / Airfit / Pilates 5,000 ฿/month: the 6-digit
+  PPA member number → a 4-digit code to the member's mobile → straight to the QR. An unlimited Airfit or
+  Pilates package books the group classes without coupons.
+
+**3. Back office**
+
+- **Classes** (bookings.manage): the class times of a day with who booked and how (coupon, package,
+  free, money), places and minimum; cancel a time for everyone with a reason (coupons back, money back
+  as app credit, members told); the weekly timetable as members see it; edit or add a class (times on
+  chosen days or a weekly timetable, places, length, minimum, instructors by time, coupon categories,
+  unlimited packages, rooms/machines, instructor choice).
+- **Promotion** (content.manage): the deals with this and last week's takers, switch on/off and edit
+  (percent and services, coupon and check-in days, free hours); the Member packages; the PPA member list
+  (members.manage): add, edit, switch off, paste a list (`member number,name,mobile,expiry`).
+- App Content now checks `class_program`, `promotion_deal`, `skill-rating` and `member-tiers` before
+  saving. The coupon form lists the class coupon categories (it could save the wrong one before).
+
+**4. Scheduled job and SMS**
+
+- `POST /api/cron/run` also cancels group classes short of their minimum when their confirmation time
+  comes (2 hours before by default), returning coupons and telling members; the class pages run the same
+  check at most once a minute where no cron is set.
+- One-time codes need an SMS provider: `SMS_PROVIDER=thaibulksms` with `SMS_API_KEY`, `SMS_API_SECRET`,
+  `SMS_SENDER` (optional `SMS_API_URL`), or `SMS_PROVIDER=webhook` with `SMS_WEBHOOK_URL` (and
+  `SMS_WEBHOOK_TOKEN`) receiving `{"to","message"}`. Without one, production refuses to send (members
+  are asked to buy at the counter) and development shows the code on screen. `PROMPTPAY_NAME` sets the
+  payee name on the QR page (default "PPA Power Play Sport Club").
+
+**5. Before opening**
+
+1. Import the PPA member list (Promotion → รายชื่อสมาชิก PPA) and set up the SMS provider; test one OTP.
+2. The deals are seeded **on**: switch off any the club is not running this week (Promotion → ปิดดีล).
+3. Review the Service Class timetable (seeded from the document's sample) and instructors in Classes.
+4. Pilates/Airfit private classes list trainers whose role or specialties mention "pilates"/"airfit";
+   add those words to the instructors in Trainers (no Airfit instructor is set up yet, so all are listed).

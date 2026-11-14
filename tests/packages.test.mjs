@@ -145,7 +145,7 @@ test("catalog snapshots plan months and time-pass days from metadata", async () 
   };
   const catalog = load("lib/payment-catalog.ts", { "@/lib/db": { query: async (sql, params) => { seen.push(sql); return rows[params[0]] ? [rows[params[0]]] : []; } } });
   const plan = await catalog.resolvePaymentItem({ contentId: 1 });
-  assert.deepEqual(plan, { amount: 19200, itemName: "Fitness (12 เดือน)", itemType: "membership", contentId: 1, grant: { months: 12, services: ["fitness"], pausesAllowed: 2 } });
+  assert.deepEqual(plan, { amount: 19200, itemName: "Fitness (12 เดือน)", itemType: "membership", contentId: 1, grant: { months: 12, services: ["fitness"], pausesAllowed: 2 }, scope: "fitness", memberOnly: false });
   const pass = await catalog.resolvePaymentItem({ contentId: 2 });
   assert.equal(pass.itemType, "time_pass");
   assert.deepEqual(pass.grant, { days: 1, uses: 1, services: ["fitness"] });

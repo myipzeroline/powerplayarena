@@ -1,8 +1,6 @@
 "use client";
-import { Empty, Top } from "@/components/member-ui";
-import type { ContentItem } from "@/components/member-types";
+import { Top } from "@/components/member-ui";
 import { t } from "@/lib/i18n";
-import { parseMeta } from "@/lib/package-presentation";
 
 export type GymnosTarget = "fitness" | "swim" | "hyrox" | "pilates" | "airfit" | "svcclass" | "promotion";
 
@@ -38,34 +36,6 @@ export function GymnosHub({ onBack, onOpen }: { onBack: () => void; onOpen: (tar
         <small>{t("ดีลประจำสัปดาห์ & Member ราคาพิเศษ")}</small>
         <span className="promo-hero-arrow" aria-hidden="true">›</span>
       </button>
-    </div>
-  );
-}
-
-// Free classes for members with an active package (class_schedule items with metadata.category = "service").
-export function ServiceClassScreen({ items, hasActiveMembership, onBack, onSchedule }: { items: ContentItem[]; hasActiveMembership: boolean; onBack: () => void; onSchedule: () => void }) {
-  const classes = items.filter((item) => item.contentType === "class_schedule" && parseMeta(item.metadata).category === "service");
-  return (
-    <div className="page">
-      <Top title="Service Class" icon="🧘" onBack={onBack} />
-      <div className="renew-card coupon">
-        <b>{t("คลาสฟรี · ไม่ต้องใช้คูปอง")}</b>
-        <p>{t("เฉพาะสมาชิกที่มีแพ็กเกจใช้งานอยู่ แสดง QR สมาชิกที่เคาน์เตอร์ก่อนเข้าคลาส")}</p>
-      </div>
-      {!hasActiveMembership ? <p className="renew-note">{t("ต้องมีแพ็กเกจสมาชิกที่ใช้งานอยู่จึงจะเข้าคลาสฟรีได้")}</p> : null}
-      <div className="svc-class-list">
-        {classes.length ? classes.map((item) => {
-          const meta = parseMeta(item.metadata);
-          const detail = [typeof meta.time === "string" ? meta.time : "", t(item.subtitle)].filter(Boolean).join(" · ");
-          return (
-            <div className="svc-class-row" key={item.id}>
-              <span aria-hidden="true">{item.icon}</span>
-              <div><b>{t(item.title)}</b>{detail ? <small>{detail}</small> : null}</div>
-            </div>
-          );
-        }) : <Empty text={t("ยังไม่มีตารางคลาสฟรีประกาศ")} />}
-      </div>
-      <button type="button" className="ghost" onClick={onSchedule}>{t("ดูตารางคลาสทั้งหมด")}</button>
     </div>
   );
 }

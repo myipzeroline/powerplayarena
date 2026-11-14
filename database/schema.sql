@@ -184,6 +184,14 @@ CREATE TABLE IF NOT EXISTS sports (
   UNIQUE KEY uq_sports_slug (slug)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Court prices by time of day (lib/court-pricing.ts): base_rate is the day rate, night_rate applies
+-- from night_from (hour) to closing; NULL = day rate x 1.5. Members book from open_hour to close_hour
+-- (the counter calendar keeps 08:00-23:00 for staff).
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS night_rate DECIMAL(10,2) NULL AFTER base_rate;
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS night_from TINYINT UNSIGNED NOT NULL DEFAULT 16 AFTER night_rate;
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS open_hour TINYINT UNSIGNED NOT NULL DEFAULT 8 AFTER night_from;
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS close_hour TINYINT UNSIGNED NOT NULL DEFAULT 21 AFTER open_hour;
+
 CREATE TABLE IF NOT EXISTS courts (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   sport_id BIGINT UNSIGNED NOT NULL,
@@ -210,6 +218,14 @@ ALTER TABLE courts ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0 AF
 ALTER TABLE courts ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER sort_order;
 ALTER TABLE courts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;
 ALTER TABLE courts ADD INDEX IF NOT EXISTS idx_courts_sport_status_sort (sport_id, status, sort_order, id);
+-- night_rate: the court's own night price (NULL = its day rate x 1.5, or the sport's rates).
+-- court_kind: the option members pick inside a zone (Full Court / Half Court); courts of one kind are
+-- interchangeable and the app books the first free one.
+-- shared_space: floor space the court occupies (comma-separated units, lib/court-space.ts). Courts with
+-- a common unit can never be booked at the same time, across sports (indoor basketball = volleyball).
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS night_rate DECIMAL(10,2) NULL AFTER hourly_rate;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS court_kind VARCHAR(40) NULL AFTER zone;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS shared_space VARCHAR(120) NULL AFTER court_kind;
 
 CREATE TABLE IF NOT EXISTS bookings (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -259,6 +275,20 @@ ALTER TABLE bookings ADD INDEX IF NOT EXISTS idx_bookings_court_slot (court_id, 
 ALTER TABLE bookings DROP INDEX IF EXISTS uq_booking_court_slot;
 -- Indexes for queries run on every app open, dashboard refresh, cash-up and report.
 ALTER TABLE bookings ADD INDEX IF NOT EXISTS idx_bookings_starts (starts_at);
+-- Class and session bookings without a court (lib/class-booking.ts, lib/rank-server.ts): class_key names
+-- the class program (app_content_items slug) or "rank:<session id>"; the seats of one class time are
+-- the taken bookings with the same class_key and starts_at. A class booked with a coupon keeps the
+-- coupon in user_coupon_id, and cancelling it returns the use.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS class_key VARCHAR(96) NULL AFTER court_id;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS user_coupon_id BIGINT UNSIGNED NULL AFTER class_key;
+-- Terms copied at booking time (a HYROX Series: weeks and Simulation credits granted once it is paid).
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS metadata JSON NULL AFTER user_coupon_id;
+ALTER TABLE bookings ADD INDEX IF NOT EXISTS idx_bookings_class_slot (class_key, starts_at);
+-- Private classes and rentals (Pilates / Airfit Private, Rent Room): the instructor the member chose
+-- (one instructor teaches one class at a time) and the room or machine booked (one booking per time).
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS trainer_id BIGINT UNSIGNED NULL AFTER metadata;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS resource_code VARCHAR(40) NULL AFTER trainer_id;
+ALTER TABLE bookings ADD INDEX IF NOT EXISTS idx_bookings_trainer_slot (trainer_id, starts_at);
 
 -- Court time blocks (maintenance, events, private hire): the slot is not bookable while active.
 CREATE TABLE IF NOT EXISTS court_blocks (
@@ -487,6 +517,194 @@ CREATE TABLE IF NOT EXISTS member_reminders (
   KEY idx_member_reminders_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Big Screen Live (lib/screen-programs.ts): world and club events shown on the club's big screens.
+-- Members see today and tomorrow with the zone of the screen (ZONE A, ZONE B, ARENA). Bangkok wall clock.
+CREATE TABLE IF NOT EXISTS screen_programs (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  title VARCHAR(180) NOT NULL,
+  subtitle VARCHAR(255) NULL,
+  icon VARCHAR(16) NOT NULL DEFAULT '📺',
+  zone VARCHAR(40) NOT NULL,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  status ENUM('active','cancelled') NOT NULL DEFAULT 'active',
+  metadata JSON NULL,
+  created_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_screen_programs_time (status, starts_at, ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Buffet Rank and Open Run (lib/rank.ts, lib/rank-server.ts). A room is a recurring session by skill
+-- level (slots "18:00-20:00,20:00-22:00" on weekdays 0-6, 0 = Sunday). A session is one room slot on one
+-- day; it is created by its first player and then blocks the room's court (court_blocks) until it is
+-- cancelled. Players join one by one: each entry is a court-less booking (class_key "rank:<session id>")
+-- paid like any booking. Pairing starts match_minutes before the start, joining closes close_minutes
+-- before; a session short of min_players is cancelled then, its players refunded to app credit.
+CREATE TABLE IF NOT EXISTS rank_rooms (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  sport_id BIGINT UNSIGNED NOT NULL,
+  slug VARCHAR(64) NOT NULL,
+  title VARCHAR(120) NOT NULL,
+  level_name VARCHAR(40) NULL,
+  icon VARCHAR(16) NOT NULL DEFAULT '🏸',
+  kind ENUM('buffet','open_run') NOT NULL DEFAULT 'buffet',
+  team_size TINYINT UNSIGNED NOT NULL DEFAULT 2,
+  court_id BIGINT UNSIGNED NULL,
+  price DECIMAL(10,2) NOT NULL DEFAULT 0,
+  capacity INT NOT NULL DEFAULT 16,
+  min_players INT NOT NULL DEFAULT 4,
+  slots VARCHAR(255) NOT NULL,
+  weekdays VARCHAR(7) NOT NULL DEFAULT '0123456',
+  rules VARCHAR(255) NULL,
+  prize VARCHAR(255) NULL,
+  prize_coins VARCHAR(40) NULL,
+  match_minutes INT NOT NULL DEFAULT 60,
+  close_minutes INT NOT NULL DEFAULT 10,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INT NOT NULL DEFAULT 0,
+  metadata JSON NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_rank_rooms_slug (slug),
+  KEY idx_rank_rooms_sport (sport_id, active, sort_order),
+  CONSTRAINT fk_rank_rooms_sport FOREIGN KEY (sport_id) REFERENCES sports(id),
+  CONSTRAINT fk_rank_rooms_court FOREIGN KEY (court_id) REFERENCES courts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rank_sessions (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  room_id BIGINT UNSIGNED NOT NULL,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  status ENUM('open','closed','cancelled','finished') NOT NULL DEFAULT 'open',
+  court_block_id BIGINT UNSIGNED NULL,
+  pairing JSON NULL,
+  matched_at DATETIME NULL,
+  closed_at DATETIME NULL,
+  finished_at DATETIME NULL,
+  cancel_reason VARCHAR(160) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_rank_sessions_slot (room_id, starts_at),
+  KEY idx_rank_sessions_time (status, starts_at),
+  CONSTRAINT fk_rank_sessions_room FOREIGN KEY (room_id) REFERENCES rank_rooms(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rank_entries (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  booking_id BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_rank_entries_member (session_id, user_id),
+  KEY idx_rank_entries_booking (booking_id),
+  CONSTRAINT fk_rank_entries_session FOREIGN KEY (session_id) REFERENCES rank_sessions(id),
+  CONSTRAINT fk_rank_entries_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_rank_entries_booking FOREIGN KEY (booking_id) REFERENCES bookings(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One game recorded by staff: team user ids, the winner and each player's rating change (ELO).
+CREATE TABLE IF NOT EXISTS rank_games (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_id BIGINT UNSIGNED NOT NULL,
+  team_a JSON NOT NULL,
+  team_b JSON NOT NULL,
+  winner ENUM('a','b') NOT NULL,
+  score_a INT NULL,
+  score_b INT NULL,
+  rating_changes JSON NULL,
+  recorded_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_rank_games_session (session_id, id),
+  CONSTRAINT fk_rank_games_session FOREIGN KEY (session_id) REFERENCES rank_sessions(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Skill rating per member and sport (ELO, start 1000; tiers from site setting skill-rating).
+CREATE TABLE IF NOT EXISTS player_ratings (
+  user_id BIGINT UNSIGNED NOT NULL,
+  sport_id BIGINT UNSIGNED NOT NULL,
+  rating INT NOT NULL DEFAULT 1000,
+  games INT NOT NULL DEFAULT 0,
+  wins INT NOT NULL DEFAULT 0,
+  losses INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, sport_id),
+  KEY idx_player_ratings_sport (sport_id, rating),
+  CONSTRAINT fk_player_ratings_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_player_ratings_sport FOREIGN KEY (sport_id) REFERENCES sports(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Coins for groups (lib/group-awards.ts): one row per award and day, so the daily job never pays twice.
+CREATE TABLE IF NOT EXISTS group_awards (
+  kind VARCHAR(32) NOT NULL,
+  group_id BIGINT UNSIGNED NOT NULL,
+  award_date DATE NOT NULL,
+  coins_owner INT NOT NULL,
+  coins_member INT NOT NULL,
+  members INT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (kind, group_id, award_date),
+  KEY idx_group_awards_date (award_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- PPA club members (Promotion › Member prices): the 6-digit member number and the phone the one-time
+-- code goes to, kept by staff in the back office. user_id is the app account that last confirmed it.
+CREATE TABLE IF NOT EXISTS ppa_members (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  member_no CHAR(6) NOT NULL,
+  full_name VARCHAR(160) NOT NULL,
+  phone VARCHAR(32) NOT NULL,
+  status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  expires_on DATE NULL,
+  user_id BIGINT UNSIGNED NULL,
+  verified_at DATETIME NULL,
+  note VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_ppa_members_no (member_no),
+  KEY idx_ppa_members_user (user_id),
+  CONSTRAINT fk_ppa_members_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One-time codes sent to a PPA member's phone: only a keyed hash is kept; a code lives 5 minutes and
+-- allows 5 tries. A confirmed code lets that app account buy Member-price packages for 30 minutes.
+CREATE TABLE IF NOT EXISTS member_otps (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  ppa_member_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  code_hash CHAR(64) NOT NULL,
+  attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  expires_at DATETIME NOT NULL,
+  verified_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_member_otps_member (ppa_member_id, created_at),
+  KEY idx_member_otps_user (user_id, verified_at),
+  CONSTRAINT fk_member_otps_member FOREIGN KEY (ppa_member_id) REFERENCES ppa_members(id),
+  CONSTRAINT fk_member_otps_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Weekly deals claimed by members (Promotion › ดีลประจำสัปดาห์): one row per member, deal and week
+-- (period_key = the Monday of the Bangkok week). user_coupon_id is the coupon a weekly-coupon deal gave.
+CREATE TABLE IF NOT EXISTS promotion_claims (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  deal_slug VARCHAR(96) NOT NULL,
+  period_key CHAR(10) NOT NULL,
+  user_coupon_id BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_promotion_claim (user_id, deal_slug, period_key),
+  KEY idx_promotion_claims_deal (deal_slug, period_key),
+  CONSTRAINT fk_promotion_claims_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS app_content_items (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   content_type VARCHAR(64) NOT NULL,
@@ -524,6 +742,16 @@ VALUES
   ('pilates', 'Pilates', '🤸', 'Private และ Group', TRUE, 900, 90),
   ('airfit', 'Airfit', '🪂', 'Private และ Group Class', TRUE, 199, 100);
 
+-- One-time data changes made by db:init. A row means the change already ran and must not repeat.
+-- (Created here, before the first seed that reads it.)
+CREATE TABLE IF NOT EXISTS schema_markers (
+  name VARCHAR(96) NOT NULL,
+  applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The starting courts are created once: courts renamed in AdminConsole (or by the shared indoor court
+-- change below) are never re-created under their old names.
 INSERT IGNORE INTO courts (sport_id, name, zone, capacity)
 SELECT s.id, CONCAT('สนาม ', n.n), 'Main', CASE WHEN s.slug IN ('basketball','volleyball') THEN 12 ELSE 4 END
 FROM sports s
@@ -531,11 +759,71 @@ JOIN (
   SELECT 1 n UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5
   UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9 UNION SELECT 10
 ) n
-WHERE (s.slug = 'badminton' AND n.n <= 10)
+WHERE ((s.slug = 'badminton' AND n.n <= 10)
    OR (s.slug = 'tennis' AND n.n <= 4)
    OR (s.slug = 'pickleball' AND n.n <= 6)
    OR (s.slug = 'padel' AND n.n <= 2)
-   OR (s.slug IN ('basketball','volleyball') AND n.n <= 2);
+   OR (s.slug IN ('basketball','volleyball') AND n.n <= 2))
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'seed-courts');
+INSERT IGNORE INTO schema_markers (name) VALUES ('seed-courts');
+
+-- One-time (marker court-day-night-v1): day and night court prices from the PPA app design, for sports
+-- that still have their seeded rate. Indoor basketball/volleyball 800 day / 1,200 night, pickleball 180/250.
+UPDATE sports SET base_rate = 800, night_rate = 1200
+WHERE slug IN ('basketball','volleyball') AND base_rate = 400 AND night_rate IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'court-day-night-v1');
+UPDATE sports SET base_rate = 180, night_rate = 250
+WHERE slug = 'pickleball' AND base_rate = 250 AND night_rate IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'court-day-night-v1');
+INSERT IGNORE INTO schema_markers (name) VALUES ('court-day-night-v1');
+
+-- One-time (marker shared-indoor-court-v1): the indoor basketball court is also the volleyball court
+-- (Cross-Sport Conflict Check) and its two halves can be booked separately; the second basketball
+-- court becomes the outdoor 3x3 court. Applied only to courts that still carry their seeded values
+-- (no rate and no shared space set by an administrator).
+UPDATE courts c JOIN sports s ON s.id = c.sport_id
+SET c.name = 'อินดอร์ Full Court', c.zone = 'อินดอร์ (Indoor)', c.court_kind = 'Full Court', c.shared_space = 'indoor-left,indoor-right',
+    c.hourly_rate = 800, c.night_rate = 1200, c.sort_order = 10
+WHERE s.slug = 'basketball' AND c.name = 'สนาม 1' AND c.hourly_rate IS NULL AND c.shared_space IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'shared-indoor-court-v1');
+UPDATE courts c JOIN sports s ON s.id = c.sport_id
+SET c.name = 'เอาท์ดอร์ 3x3', c.zone = 'เอาท์ดอร์ 3x3', c.capacity = 6, c.hourly_rate = 200, c.night_rate = 400, c.sort_order = 40
+WHERE s.slug = 'basketball' AND c.name = 'สนาม 2' AND c.hourly_rate IS NULL AND c.shared_space IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'shared-indoor-court-v1');
+INSERT IGNORE INTO courts (sport_id, name, zone, court_kind, shared_space, capacity, hourly_rate, night_rate, sort_order)
+SELECT s.id, h.name, 'อินดอร์ (Indoor)', 'Half Court', h.space, 6, 400, 600, h.sort_order
+FROM sports s
+JOIN (SELECT 'อินดอร์ Half Court A' name, 'indoor-left' space, 20 sort_order UNION ALL SELECT 'อินดอร์ Half Court B', 'indoor-right', 30) h
+WHERE s.slug = 'basketball'
+  AND EXISTS (SELECT 1 FROM courts f WHERE f.sport_id = s.id AND f.shared_space = 'indoor-left,indoor-right')
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'shared-indoor-court-v1');
+UPDATE courts c JOIN sports s ON s.id = c.sport_id
+SET c.name = 'อินดอร์ (ใช้ร่วมกับบาส)', c.zone = 'อินดอร์ (Indoor)', c.shared_space = 'indoor-left,indoor-right', c.hourly_rate = 800, c.night_rate = 1200, c.sort_order = 10
+WHERE s.slug = 'volleyball' AND c.name = 'สนาม 1' AND c.hourly_rate IS NULL AND c.shared_space IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'shared-indoor-court-v1');
+-- The indoor floor holds one volleyball court: the second seeded one is hidden unless it has bookings to come.
+UPDATE courts c JOIN sports s ON s.id = c.sport_id
+SET c.status = 'hidden'
+WHERE s.slug = 'volleyball' AND c.name = 'สนาม 2' AND c.hourly_rate IS NULL AND c.shared_space IS NULL
+  AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.court_id = c.id AND b.ends_at > NOW() AND b.status IN ('hold','pending_payment','paid','checked_in'))
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'shared-indoor-court-v1');
+INSERT IGNORE INTO schema_markers (name) VALUES ('shared-indoor-court-v1');
+
+-- Buffet Rank rooms (badminton, by skill level) and basketball Open Run. Insert-only. Each room's
+-- court is blocked only while one of its sessions has players (lib/rank-server.ts), so rooms nobody
+-- joins never take a court out of normal rental.
+INSERT IGNORE INTO rank_rooms (sport_id, slug, title, level_name, icon, kind, team_size, court_id, price, capacity, min_players, slots, rules, prize, prize_coins, sort_order, active)
+SELECT s.id, r.slug, r.title, r.level_name, r.icon, r.kind, r.team_size, c.id, r.price, r.capacity, r.min_players, r.slots, r.rules, r.prize, r.prize_coins, r.sort_order, r.active
+FROM (
+  SELECT 'badminton' sport, 'badminton-beginner' slug, 'มือใหม่' title, 'มือใหม่' level_name, '🌱' icon, 'buffet' kind, 2 team_size, 'สนาม 7' court, 100 price, 16 capacity, 4 min_players, '18:00-20:00,20:00-22:00' slots, 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่' rules, 'อันดับ 1–3 ของรอบรับ Coin สะสม' prize, '5,3,2' prize_coins, 10 sort_order, TRUE active
+  UNION ALL SELECT 'badminton', 'badminton-casual', 'ฝึกหน้าบ้าน', 'ฝึกหน้าบ้าน', '🏸', 'buffet', 2, 'สนาม 8', 100, 16, 4, '18:00-20:00,20:00-22:00', 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่', 'อันดับ 1–3 ของรอบรับ Coin สะสม', '5,3,2', 20, TRUE
+  UNION ALL SELECT 'badminton', 'badminton-intermediate', 'พอตัว', 'พอตัว', '🔥', 'buffet', 2, 'สนาม 9', 100, 16, 4, '18:00-20:00,20:00-22:00', 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่', 'อันดับ 1–3 ของรอบรับ Coin สะสม', '5,3,2', 30, FALSE
+  UNION ALL SELECT 'badminton', 'badminton-competitive', 'แข่งขัน', 'แข่งขัน', '🏆', 'buffet', 2, 'สนาม 10', 100, 16, 4, '18:00-20:00,20:00-22:00', 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่', 'อันดับ 1–3 ของรอบรับ Coin สะสม', '5,3,2', 40, FALSE
+  UNION ALL SELECT 'basketball', 'basketball-open-run-3x3', 'Open Run 3x3', NULL, '🏀', 'open_run', 3, 'เอาท์ดอร์ 3x3', 70, 18, 15, '18:00-20:00,20:00-22:00', '18 คน · 6 ทีม · แข่ง 10 นาที/เกม · แพ้ออก · ชนะติดกัน 2 ครั้งออกคู่', 'ทีมชนะมากที่สุดของรอบรับ Coin สะสม', '5,3,2', 10, TRUE
+  UNION ALL SELECT 'basketball', 'basketball-open-run-5x5', 'Open Run 5x5', NULL, '🏀', 'open_run', 5, 'อินดอร์ Full Court', 70, 20, 15, '18:00-20:00,20:00-22:00', '20 คน · 4 ทีม · แข่ง 10 นาที/เกม · แพ้ออก · ชนะติดกัน 2 ครั้งออกคู่', 'ทีมชนะมากที่สุดของรอบรับ Coin สะสม', '5,3,2', 20, TRUE
+) r
+JOIN sports s ON s.slug = r.sport
+LEFT JOIN courts c ON c.sport_id = s.id AND c.name = r.court;
 
 INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days)
 VALUES
@@ -560,6 +848,88 @@ VALUES
   ('FIT-COUPON-120', 'คูปอง Fitness 120 ใบ', 'fitness', 12000, 120, 365, TRUE, 40, '{"tab":"coupon","group":"c120","variant":"base","label":"Fitness","badge":"BEST SELLER"}'),
   ('FIT-SWIM-COUPON-120', 'คูปอง Fitness + Swim 120 ใบ', 'fitness-swim', 18000, 120, 365, TRUE, 41, '{"tab":"coupon","group":"c120","variant":"swim","label":"Fitness + Swim"}'),
   ('FIT-HYROX-COUPON-120', 'คูปอง Fitness + Hyrox 120 ใบ', 'fitness-hyrox', 18000, 120, 365, TRUE, 42, '{"tab":"coupon","group":"c120","variant":"hyrox","label":"Fitness + Hyrox"}');
+
+-- Class coupon packs (HYROX Class, Airfit, Pilates Private). metadata.program is the class program
+-- (app_content_items class_program slug) whose page sells the pack; the category decides which classes
+-- the coupon can book (class_program metadata.couponCategories). oncePerMember: a trial each member
+-- may buy once. Insert-only.
+INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days, active, sort_order, metadata)
+VALUES
+  ('HYROX-CLASS-1', 'HYROX Class 1 ครั้ง', 'hyrox-class', 590, 1, 30, TRUE, 110, '{"program":"hyrox-class","label":"1 ครั้ง"}'),
+  ('HYROX-CLASS-TRIAL', 'HYROX Class ทดลองเล่น', 'hyrox-class', 690, 1, 30, TRUE, 111, '{"program":"hyrox-class","label":"1 ครั้ง · ทดลองเล่น","note":"ใช้ได้ 1 user เท่านั้น","oncePerMember":true}'),
+  ('HYROX-CLASS-10', 'HYROX Class 10 ครั้ง', 'hyrox-class', 4900, 10, 60, TRUE, 112, '{"program":"hyrox-class","label":"10 ครั้ง"}'),
+  ('HYROX-CLASS-20', 'HYROX Class 20 ครั้ง', 'hyrox-class', 8800, 20, 120, TRUE, 113, '{"program":"hyrox-class","label":"20 ครั้ง"}'),
+  ('HYROX-CLASS-30', 'HYROX Class 30 ครั้ง', 'hyrox-class', 11700, 30, 180, TRUE, 114, '{"program":"hyrox-class","label":"30 ครั้ง"}'),
+  ('AIRFIT-P1-1', 'Airfit Private 1:1 1 ครั้ง', 'airfit-private-1', 1190, 1, 30, TRUE, 120, '{"program":"airfit-private-1","label":"1 ครั้ง"}'),
+  ('AIRFIT-P1-TRIAL', 'Airfit Private 1:1 2 Trial', 'airfit-private-1', 1590, 2, 30, TRUE, 121, '{"program":"airfit-private-1","label":"2 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('AIRFIT-P1-10', 'Airfit Private 1:1 10 ครั้ง', 'airfit-private-1', 10900, 10, 90, TRUE, 122, '{"program":"airfit-private-1","label":"10 ครั้ง"}'),
+  ('AIRFIT-P1-20', 'Airfit Private 1:1 20 ครั้ง', 'airfit-private-1', 19800, 20, 180, TRUE, 123, '{"program":"airfit-private-1","label":"20 ครั้ง"}'),
+  ('AIRFIT-P1-30', 'Airfit Private 1:1 30 ครั้ง', 'airfit-private-1', 26700, 30, 270, TRUE, 124, '{"program":"airfit-private-1","label":"30 ครั้ง"}'),
+  ('AIRFIT-GROUP-1', 'Airfit Group Class 1 ครั้ง', 'airfit-group', 790, 1, 30, TRUE, 130, '{"program":"airfit-group","label":"1 ครั้ง"}'),
+  ('AIRFIT-GROUP-TRIAL', 'Airfit Group Class 2 Trial', 'airfit-group', 890, 2, 30, TRUE, 131, '{"program":"airfit-group","label":"2 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('AIRFIT-GROUP-10', 'Airfit Group Class 10 ครั้ง', 'airfit-group', 6900, 10, 90, TRUE, 132, '{"program":"airfit-group","label":"10 ครั้ง"}'),
+  ('AIRFIT-GROUP-20', 'Airfit Group Class 20 ครั้ง', 'airfit-group', 11800, 20, 180, TRUE, 133, '{"program":"airfit-group","label":"20 ครั้ง"}'),
+  ('AIRFIT-GROUP-30', 'Airfit Group Class 30 ครั้ง', 'airfit-group', 14700, 30, 270, TRUE, 134, '{"program":"airfit-group","label":"30 ครั้ง"}'),
+  ('AIRFIT-GROUP-50', 'Airfit Group Class 50 ครั้ง', 'airfit-group', 22000, 50, 365, TRUE, 135, '{"program":"airfit-group","label":"50 ครั้ง","badge":"Grand Opening"}'),
+  ('PILATES-PA-1', 'Pilates Private 1/1 All 1 ครั้ง', 'pilates-private-all', 1190, 1, 30, TRUE, 140, '{"program":"pilates-private-all","label":"1 ครั้ง"}'),
+  ('PILATES-PA-TRIAL', 'Pilates Private 1/1 All 1 Trial', 'pilates-private-all', 990, 1, 30, TRUE, 141, '{"program":"pilates-private-all","label":"1 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('PILATES-PA-10', 'Pilates Private 1/1 All 10 ครั้ง', 'pilates-private-all', 10900, 10, 90, TRUE, 142, '{"program":"pilates-private-all","label":"10 ครั้ง"}'),
+  ('PILATES-PA-20', 'Pilates Private 1/1 All 20 ครั้ง', 'pilates-private-all', 19800, 20, 180, TRUE, 143, '{"program":"pilates-private-all","label":"20 ครั้ง"}'),
+  ('PILATES-PA-30', 'Pilates Private 1/1 All 30 ครั้ง', 'pilates-private-all', 26700, 30, 270, TRUE, 144, '{"program":"pilates-private-all","label":"30 ครั้ง"}');
+
+-- HYROX Simulation credits granted by a paid HYROX Series (not sold on their own: off).
+INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days, active, sort_order, metadata)
+VALUES ('HYROX-SIM-CREDIT', 'สิทธิ์ HYROX Simulation', 'hyrox-simulation', 1300, 1, 120, FALSE, 150, '{"program":"hyrox-simulation","label":"Simulation","grantOnly":true}');
+
+-- Part 9-10 coupon packs (Pilates 1/1 Reformer, Duo 1:2, Rent Room, Reformer Group; Airfit 1:2) at the
+-- design's prices. Pilates Group packs use category "pilates", which Airfit Group Class also takes
+-- ("สามารถใช้ร่วมกันกับคลาส Airfit Bungee ได้"). Insert-only.
+INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days, active, sort_order, metadata)
+VALUES
+  ('PILATES-PR-1', 'Pilates Private 1/1 Reformer 1 ครั้ง', 'pilates-private-reformer', 990, 1, 30, TRUE, 145, '{"program":"pilates-private-reformer","label":"1 ครั้ง"}'),
+  ('PILATES-PR-TRIAL', 'Pilates Private 1/1 Reformer 2 Trial', 'pilates-private-reformer', 1390, 2, 30, TRUE, 146, '{"program":"pilates-private-reformer","label":"2 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('PILATES-PR-10', 'Pilates Private 1/1 Reformer 10 ครั้ง', 'pilates-private-reformer', 8900, 10, 90, TRUE, 147, '{"program":"pilates-private-reformer","label":"10 ครั้ง"}'),
+  ('PILATES-PR-20', 'Pilates Private 1/1 Reformer 20 ครั้ง', 'pilates-private-reformer', 15800, 20, 180, TRUE, 148, '{"program":"pilates-private-reformer","label":"20 ครั้ง"}'),
+  ('PILATES-PR-30', 'Pilates Private 1/1 Reformer 30 ครั้ง', 'pilates-private-reformer', 20700, 30, 180, TRUE, 149, '{"program":"pilates-private-reformer","label":"30 ครั้ง"}'),
+  ('PILATES-DUO-1', 'Pilates Duo 1:2 1 ครั้ง', 'pilates-duo', 1590, 1, 30, TRUE, 151, '{"program":"pilates-duo","label":"1 ครั้ง"}'),
+  ('PILATES-DUO-TRIAL', 'Pilates Duo 1:2 2 Trial', 'pilates-duo', 1990, 2, 30, TRUE, 152, '{"program":"pilates-duo","label":"2 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('PILATES-DUO-10', 'Pilates Duo 1:2 10 ครั้ง', 'pilates-duo', 14900, 10, 90, TRUE, 153, '{"program":"pilates-duo","label":"10 ครั้ง"}'),
+  ('PILATES-DUO-20', 'Pilates Duo 1:2 20 ครั้ง', 'pilates-duo', 27800, 20, 180, TRUE, 154, '{"program":"pilates-duo","label":"20 ครั้ง"}'),
+  ('PILATES-DUO-30', 'Pilates Duo 1:2 30 ครั้ง', 'pilates-duo', 38700, 30, 270, TRUE, 155, '{"program":"pilates-duo","label":"30 ครั้ง"}'),
+  ('PILATES-ROOM-1', 'Pilates Rent Private Room 1 ครั้ง', 'pilates-rent-room', 700, 1, 30, TRUE, 156, '{"program":"pilates-rent-room","label":"1 ครั้ง","note":"เช่าห้อง 1.5 ชั่วโมง"}'),
+  ('PILATES-RENT-REFORMER-1', 'Pilates Rent Reformer 1 ครั้ง', 'pilates-rent-reformer', 400, 1, 30, TRUE, 157, '{"program":"pilates-rent-reformer","label":"1 ครั้ง","note":"เช่าเครื่อง 1 ชั่วโมง"}'),
+  ('PILATES-GRP-1', 'Pilates Reformer Group Class 1 ครั้ง', 'pilates', 790, 1, 30, TRUE, 160, '{"program":"pilates-group","label":"1 ครั้ง"}'),
+  ('PILATES-GRP-TRIAL', 'Pilates Reformer Group Class 2 Trial', 'pilates', 890, 2, 30, TRUE, 161, '{"program":"pilates-group","label":"2 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('PILATES-GRP-10', 'Pilates Reformer Group Class 10 ครั้ง', 'pilates', 6900, 10, 90, TRUE, 162, '{"program":"pilates-group","label":"10 ครั้ง"}'),
+  ('PILATES-GRP-20', 'Pilates Reformer Group Class 20 ครั้ง', 'pilates', 11800, 20, 180, TRUE, 163, '{"program":"pilates-group","label":"20 ครั้ง"}'),
+  ('PILATES-GRP-30', 'Pilates Reformer Group Class 30 ครั้ง', 'pilates', 14700, 30, 270, TRUE, 164, '{"program":"pilates-group","label":"30 ครั้ง"}'),
+  ('PILATES-GRP-50', 'Pilates Reformer Group Class 50 ครั้ง', 'pilates', 22000, 50, 365, TRUE, 165, '{"program":"pilates-group","label":"50 ครั้ง","badge":"Grand Opening"}'),
+  ('AIRFIT-P2-1', 'Airfit Private 1:2 1 ครั้ง', 'airfit-private-2', 1590, 1, 30, TRUE, 125, '{"program":"airfit-private-2","label":"1 ครั้ง"}'),
+  ('AIRFIT-P2-TRIAL', 'Airfit Private 1:2 2 Trial', 'airfit-private-2', 1990, 2, 30, TRUE, 126, '{"program":"airfit-private-2","label":"2 Trial","note":"ทดลองครั้งแรก","oncePerMember":true}'),
+  ('AIRFIT-P2-10', 'Airfit Private 1:2 10 ครั้ง', 'airfit-private-2', 14900, 10, 90, TRUE, 127, '{"program":"airfit-private-2","label":"10 ครั้ง"}'),
+  ('AIRFIT-P2-20', 'Airfit Private 1:2 20 ครั้ง', 'airfit-private-2', 27800, 20, 180, TRUE, 128, '{"program":"airfit-private-2","label":"20 ครั้ง"}'),
+  ('AIRFIT-P2-30', 'Airfit Private 1:2 30 ครั้ง', 'airfit-private-2', 38700, 30, 270, TRUE, 129, '{"program":"airfit-private-2","label":"30 ครั้ง"}');
+
+-- Part 7: Swim coupon tab (10 / 30 / 60 / 120 ใบ with Swim + Fitness / Swim + Hyrox, 120 = Best Seller),
+-- the same prices as Fitness. metadata.page = "swim" puts them on the Swim page. Insert-only.
+INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days, active, sort_order, metadata)
+VALUES
+  ('SWIM-COUPON-10', 'คูปอง Swim 10 ใบ', 'swim', 1600, 10, 60, TRUE, 50, '{"page":"swim","tab":"coupon","group":"s10","variant":"base","label":"Swim"}'),
+  ('SWIM-FIT-COUPON-10', 'คูปอง Swim + Fitness 10 ใบ', 'fitness-swim', 2400, 10, 60, TRUE, 51, '{"page":"swim","tab":"coupon","group":"s10","variant":"fitness","label":"Swim + Fitness"}'),
+  ('SWIM-HYROX-COUPON-10', 'คูปอง Swim + Hyrox 10 ใบ', 'swim-hyrox', 2400, 10, 60, TRUE, 52, '{"page":"swim","tab":"coupon","group":"s10","variant":"hyrox","label":"Swim + Hyrox"}'),
+  ('SWIM-COUPON-30', 'คูปอง Swim 30 ใบ', 'swim', 4200, 30, 120, TRUE, 60, '{"page":"swim","tab":"coupon","group":"s30","variant":"base","label":"Swim"}'),
+  ('SWIM-FIT-COUPON-30', 'คูปอง Swim + Fitness 30 ใบ', 'fitness-swim', 6300, 30, 120, TRUE, 61, '{"page":"swim","tab":"coupon","group":"s30","variant":"fitness","label":"Swim + Fitness"}'),
+  ('SWIM-HYROX-COUPON-30', 'คูปอง Swim + Hyrox 30 ใบ', 'swim-hyrox', 6300, 30, 120, TRUE, 62, '{"page":"swim","tab":"coupon","group":"s30","variant":"hyrox","label":"Swim + Hyrox"}'),
+  ('SWIM-COUPON-60', 'คูปอง Swim 60 ใบ', 'swim', 7200, 60, 180, TRUE, 70, '{"page":"swim","tab":"coupon","group":"s60","variant":"base","label":"Swim"}'),
+  ('SWIM-FIT-COUPON-60', 'คูปอง Swim + Fitness 60 ใบ', 'fitness-swim', 12000, 60, 180, TRUE, 71, '{"page":"swim","tab":"coupon","group":"s60","variant":"fitness","label":"Swim + Fitness"}'),
+  ('SWIM-HYROX-COUPON-60', 'คูปอง Swim + Hyrox 60 ใบ', 'swim-hyrox', 12000, 60, 180, TRUE, 72, '{"page":"swim","tab":"coupon","group":"s60","variant":"hyrox","label":"Swim + Hyrox"}'),
+  ('SWIM-COUPON-120', 'คูปอง Swim 120 ใบ', 'swim', 12000, 120, 365, TRUE, 80, '{"page":"swim","tab":"coupon","group":"s120","variant":"base","label":"Swim","badge":"BEST SELLER"}'),
+  ('SWIM-FIT-COUPON-120', 'คูปอง Swim + Fitness 120 ใบ', 'fitness-swim', 18000, 120, 365, TRUE, 81, '{"page":"swim","tab":"coupon","group":"s120","variant":"fitness","label":"Swim + Fitness"}'),
+  ('SWIM-HYROX-COUPON-120', 'คูปอง Swim + Hyrox 120 ใบ', 'swim-hyrox', 18000, 120, 365, TRUE, 82, '{"page":"swim","tab":"coupon","group":"s120","variant":"hyrox","label":"Swim + Hyrox"}');
+
+-- Part 12: the free Fitness coupon of the weekly deal "แถมคูปองประจำสัปดาห์" (granted, never sold: off).
+INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days, active, sort_order, metadata)
+VALUES ('FIT-WEEKLY-FREE', 'คูปอง Fitness ฟรีประจำสัปดาห์', 'fitness', 0, 1, 7, FALSE, 190, '{"label":"Fitness 1 ใบ","grantOnly":true}');
 
 INSERT IGNORE INTO trainers (slug, name, nickname, role, avatar, experience, zodiac, birth_year, blood_type, contact_phone, bio, specialties, packages, weekly_schedule, social_line, start_price, certifications, sort_order)
 VALUES
@@ -622,6 +992,119 @@ VALUES
   ('reward', 'reward-court-hour', 'คูปองเช่าคอร์ทฟรี', 'ใช้ได้ 1 ชม. ทุกกีฬา', NULL, '🎫', 'แลก', 'reward', 0, '{"cost":30}', 40),
   ('reward', 'reward-shirt', 'เสื้อกีฬา PPA', 'เลือกไซส์ได้ที่เคาน์เตอร์', NULL, '👕', 'แลก', 'reward', 0, '{"cost":50}', 50);
 
+-- Class programs (lib/class-programs.ts): bookable times of HYROX, Airfit and Pilates. kind "session" is
+-- paid per booking (price), "coupon" needs a coupon of metadata.couponCategories, "series" is a HYROX
+-- program sold with a start time that grants Simulation credits when paid. capacity = places per time.
+-- Insert-only: times, places and prices edited in AdminConsole (App Content, class_program) are kept.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('class_program', 'hyrox-simulation', 'Hyrox Simulation', 'จำลองการแข่งขันเต็มรูปแบบ · ใช้เวลาประมาณ 1 – 2.30 ชม.', NULL, '🔥', 'จอง', 'hyrox', 1300, '{"service":"hyrox","tab":"simulation","kind":"session","sport":"gym","times":["08:00","09:30","11:00","12:30","14:00","15:30","17:00","18:30"],"minutes":150,"capacity":4,"couponCategories":["hyrox-simulation"]}', 10),
+  ('class_program', 'hyrox-series-4w', 'HYROX Series 4 สัปดาห์', '+ Simulation 1 ครั้ง', 'Private Zone + Online Program', '🔥', 'เลือก', 'hyrox', 3500, '{"service":"hyrox","tab":"series","kind":"series","sport":"gym","weeks":4,"simulations":1,"label":"4 สัปดาห์","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":2}', 20),
+  ('class_program', 'hyrox-series-8w', 'HYROX Series 8 สัปดาห์', '+ Simulation 2 ครั้ง', 'Private Zone + Online Program', '🔥', 'เลือก', 'hyrox', 6500, '{"service":"hyrox","tab":"series","kind":"series","sport":"gym","weeks":8,"simulations":2,"label":"8 สัปดาห์","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":2}', 21),
+  ('class_program', 'hyrox-series-12w', 'HYROX Series 12 สัปดาห์', '+ Simulation 3 ครั้ง', 'Private Zone + Online Program', '🔥', 'เลือก', 'hyrox', 9000, '{"service":"hyrox","tab":"series","kind":"series","sport":"gym","weeks":12,"simulations":3,"label":"12 สัปดาห์","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":2}', 22),
+  ('class_program', 'hyrox-class', 'HYROX Class', 'Hyrox · Deka · Spartan · CrossFit', 'คูปองนี้ใช้ได้กับคลาส Hyrox, Deka และ Spartan (รวมคลาส CrossFit ทั้งหมด) — ช่วงแรกจะเน้นเปิดสอนคลาส Hyrox เป็นหลัก', '🔥', 'จอง', 'hyrox', 0, '{"service":"hyrox","tab":"class","kind":"coupon","sport":"gym","short":"HYROX","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":10,"couponCategories":["hyrox-class","hyrox"]}', 30),
+  ('class_program', 'airfit-private-1', 'Airfit Private 1:1', 'เรียนส่วนตัว 1 ต่อ 1', NULL, '🪂', 'จอง', 'airfit', 0, '{"service":"airfit","tab":"private","group":"Private 1:1","kind":"coupon","sport":"airfit","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":1,"couponCategories":["airfit-private-1"],"trainerLink":true,"trainerMatch":"airfit"}', 10),
+  ('class_program', 'airfit-private-2', 'Airfit Private 1:2', 'เรียน 2 คนกับผู้สอน 1 คน', NULL, '🪂', 'จอง', 'airfit', 0, '{"service":"airfit","tab":"private","group":"Private 1:2","kind":"coupon","sport":"airfit","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":1,"couponCategories":["airfit-private-2"],"trainerLink":true,"trainerMatch":"airfit"}', 11),
+  ('class_program', 'airfit-group', 'Airfit Group Class', 'คลาสกลุ่ม 12 คน/รอบ', 'สามารถใช้ร่วมกันกับคลาส Pilates Reformer ได้', '🪂', 'จอง', 'airfit', 0, '{"service":"airfit","tab":"class","kind":"coupon","sport":"airfit","short":"AIRFIT","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":12,"couponCategories":["airfit-group","pilates"],"membershipServices":["airfit"],"instructors":[{"name":"ครูมายด์","from":"08:00","to":"12:00"},{"name":"ครูเบล","from":"12:00","to":"16:00"},{"name":"ครูน้ำ","from":"16:00","to":"21:00"}]}', 20),
+  ('class_program', 'pilates-private-all', 'Pilates Private 1/1 All', 'Private 1/1 ทุกอุปกรณ์', NULL, '🤸', 'จอง', 'pilates', 0, '{"service":"pilates","tab":"private","group":"1/1 All","kind":"coupon","sport":"pilates","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":1,"couponCategories":["pilates-private-all"],"trainerLink":true,"trainerMatch":"pilates"}', 10),
+  ('class_program', 'pilates-private-reformer', 'Pilates Private 1/1 Reformer', 'Private 1/1 บน Reformer', 'หมายเหตุ: ในกรณีห้อง Private ไม่ว่าง อาจต้องเรียนในห้องคลาส Reformer และมีนักเรียนคนอื่นร่วมใช้ห้อง', '🤸', 'จอง', 'pilates', 0, '{"service":"pilates","tab":"private","group":"1/1 Reformer","kind":"coupon","sport":"pilates","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":1,"couponCategories":["pilates-private-reformer"],"trainerLink":true,"trainerMatch":"pilates"}', 11),
+  ('class_program', 'pilates-duo', 'Pilates Duo 1:2', 'เรียน 2 คนกับผู้สอน 1 คน', 'หมายเหตุ: ตัวโปรแกรมขึ้นอยู่กับนักเรียนและผู้ฝึกสอน — Reformer พร้อมกันในห้องคลาส หรือเรียนสลับกันในห้อง Private', '🤸', 'จอง', 'pilates', 0, '{"service":"pilates","tab":"private","group":"Duo 1:2","kind":"coupon","sport":"pilates","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":1,"couponCategories":["pilates-duo"],"trainerLink":true,"trainerMatch":"pilates"}', 12),
+  ('class_program', 'pilates-rent-room', 'Pilates Rent Private Room', 'เช่าห้อง Private 1.5 ชั่วโมง', NULL, '🤸', 'จอง', 'pilates', 0, '{"service":"pilates","tab":"private","group":"Rent Room","subgroup":"Private Room","kind":"coupon","sport":"pilates","times":["08:00","09:30","11:00","12:30","14:00","15:30","17:00","18:30","20:00","21:30"],"minutes":90,"capacity":1,"couponCategories":["pilates-rent-room"],"resources":["ห้อง 01","ห้อง 02","ห้อง 03"],"resourceLabel":"เลือกห้อง"}', 13),
+  ('class_program', 'pilates-rent-reformer', 'Pilates Rent Reformer', 'เช่าเครื่อง Reformer 1 ชั่วโมง', NULL, '🤸', 'จอง', 'pilates', 0, '{"service":"pilates","tab":"private","group":"Rent Room","subgroup":"Reformer","kind":"coupon","sport":"pilates","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":1,"couponCategories":["pilates-rent-reformer"],"resources":["เครื่อง 01","เครื่อง 02","เครื่อง 03","เครื่อง 04","เครื่อง 05","เครื่อง 06","เครื่อง 07","เครื่อง 08","เครื่อง 09","เครื่อง 10"],"resourceLabel":"เลือกเครื่อง"}', 14),
+  ('class_program', 'pilates-group', 'Pilates Reformer Group', 'Reformer Group · 10 คน/รอบ', 'หมายเหตุ: คลาสกลุ่ม (มากกว่า 3 คน) · สามารถใช้ร่วมกันกับคลาส Airfit Bungee ได้', '🤸', 'จอง', 'pilates', 0, '{"service":"pilates","tab":"group","kind":"coupon","sport":"pilates","short":"PILATES","times":["08:00","09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00","19:00","20:00"],"minutes":60,"capacity":10,"minPeople":3,"couponCategories":["pilates","airfit-group"],"membershipServices":["pilates"],"instructors":[{"name":"ครูมายด์","from":"08:00","to":"12:00"},{"name":"ครูเบล","from":"12:00","to":"16:00"},{"name":"ครูน้ำ","from":"16:00","to":"21:00"}]}', 20);
+
+-- Part 7: Swim page packages (TIME · รายครั้ง and MONTHLY · รายเดือน, each with Extra Swim + Fitness /
+-- Swim + Hyrox) at the same prices as Fitness; metadata.page = "swim". Insert-only.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('time_pass', 'swim-1-visit', 'Swim 1 ครั้ง', 'ใช้ได้ 1 วัน', NULL, '🏊', NULL, 'plans', 200, '{"page":"swim","tab":"time","group":"swim-1d","variant":"base","label":"1 ครั้ง","days":1,"uses":1,"services":["swim"]}', 30),
+  ('time_pass', 'swim-fitness-1-visit', 'Swim + Fitness 1 ครั้ง', NULL, NULL, '🏋️', NULL, 'plans', 300, '{"page":"swim","tab":"time","group":"swim-1d","variant":"fitness","label":"Swim + Fitness","days":1,"uses":1,"services":["swim","fitness"]}', 31),
+  ('time_pass', 'swim-hyrox-1-visit', 'Swim + Hyrox 1 ครั้ง', NULL, NULL, '🔥', NULL, 'plans', 300, '{"page":"swim","tab":"time","group":"swim-1d","variant":"hyrox","label":"Swim + Hyrox","days":1,"uses":1,"services":["swim","hyrox"]}', 32),
+  ('time_pass', 'swim-1-week', 'Swim 1 สัปดาห์', NULL, NULL, '🏊', NULL, 'plans', 1000, '{"page":"swim","tab":"time","group":"swim-1w","variant":"base","label":"1 สัปดาห์","days":7,"services":["swim"]}', 40),
+  ('time_pass', 'swim-fitness-1-week', 'Swim + Fitness 1 สัปดาห์', NULL, NULL, '🏋️', NULL, 'plans', 1500, '{"page":"swim","tab":"time","group":"swim-1w","variant":"fitness","label":"Swim + Fitness","days":7,"services":["swim","fitness"]}', 41),
+  ('time_pass', 'swim-hyrox-1-week', 'Swim + Hyrox 1 สัปดาห์', NULL, NULL, '🔥', NULL, 'plans', 1500, '{"page":"swim","tab":"time","group":"swim-1w","variant":"hyrox","label":"Swim + Hyrox","days":7,"services":["swim","hyrox"]}', 42),
+  ('membership_plan', 'swim-1m', 'Swim 1 เดือน', 'เข้าใช้ไม่จำกัด', NULL, '🏊', NULL, 'plans', 2000, '{"page":"swim","tab":"monthly","group":"swim-1m","variant":"base","label":"1 เดือน","months":1,"pausesAllowed":0,"services":["swim"]}', 150),
+  ('membership_plan', 'swim-fitness-1m', 'Swim + Fitness 1 เดือน', NULL, NULL, '🏋️', NULL, 'plans', 2700, '{"page":"swim","tab":"monthly","group":"swim-1m","variant":"fitness","label":"Swim + Fitness","months":1,"pausesAllowed":0,"services":["swim","fitness"]}', 151),
+  ('membership_plan', 'swim-hyrox-1m', 'Swim + Hyrox 1 เดือน', NULL, NULL, '🔥', NULL, 'plans', 2700, '{"page":"swim","tab":"monthly","group":"swim-1m","variant":"hyrox","label":"Swim + Hyrox","months":1,"pausesAllowed":0,"services":["swim","hyrox"]}', 152),
+  ('membership_plan', 'swim-6m', 'Swim 6 เดือน', NULL, NULL, '🏊', NULL, 'plans', 10885, '{"page":"swim","tab":"monthly","group":"swim-6m","variant":"base","label":"6 เดือน","months":6,"pausesAllowed":1,"services":["swim"]}', 160),
+  ('membership_plan', 'swim-fitness-6m', 'Swim + Fitness 6 เดือน', NULL, NULL, '🏋️', NULL, 'plans', 11485, '{"page":"swim","tab":"monthly","group":"swim-6m","variant":"fitness","label":"Swim + Fitness","months":6,"pausesAllowed":1,"services":["swim","fitness"]}', 161),
+  ('membership_plan', 'swim-hyrox-6m', 'Swim + Hyrox 6 เดือน', NULL, NULL, '🔥', NULL, 'plans', 11485, '{"page":"swim","tab":"monthly","group":"swim-6m","variant":"hyrox","label":"Swim + Hyrox","months":6,"pausesAllowed":1,"services":["swim","hyrox"]}', 162),
+  ('membership_plan', 'swim-12m', 'Swim 12 เดือน', NULL, NULL, '🏊', NULL, 'plans', 19200, '{"page":"swim","tab":"monthly","group":"swim-12m","variant":"base","label":"12 เดือน","badge":"คุ้มสุด","months":12,"pausesAllowed":2,"services":["swim"]}', 170),
+  ('membership_plan', 'swim-fitness-12m', 'Swim + Fitness 12 เดือน', NULL, NULL, '🏋️', NULL, 'plans', 19700, '{"page":"swim","tab":"monthly","group":"swim-12m","variant":"fitness","label":"Swim + Fitness","months":12,"pausesAllowed":2,"services":["swim","fitness"]}', 171),
+  ('membership_plan', 'swim-hyrox-12m', 'Swim + Hyrox 12 เดือน', NULL, NULL, '🔥', NULL, 'plans', 19700, '{"page":"swim","tab":"monthly","group":"swim-12m","variant":"hyrox","label":"Swim + Hyrox","months":12,"pausesAllowed":2,"services":["swim","hyrox"]}', 172);
+
+-- Part 11: Service Class, free for members with an active package (Active Member), 20 places a class.
+-- Times are a weekly timetable (metadata.schedule: day 0 = Sunday … 6 = Saturday, time, instructor) that
+-- repeats every week of the month, as in the design's sample timetable; edit it in AdminConsole › Classes.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('class_program', 'service-yoga', 'Yoga & Stretching', 'Stretching · ฟรี', NULL, '🧘', 'จอง', 'svcclass', 0, '{"service":"service","tab":"class","kind":"free","sport":"gym","short":"YOGA","minutes":60,"capacity":20,"schedule":[{"day":1,"time":"07:00","instructor":"ครูอ้อย"},{"day":3,"time":"07:00","instructor":"ครูอ้อย"},{"day":5,"time":"07:00","instructor":"ครูอ้อย"},{"day":0,"time":"09:00","instructor":"ครูอ้อย"}]}', 100),
+  ('class_program', 'service-zumba', 'Zumba', 'ฟรี · เฉพาะสมาชิก', NULL, '💃', 'จอง', 'svcclass', 0, '{"service":"service","tab":"class","kind":"free","sport":"gym","short":"ZUMBA","minutes":60,"capacity":20,"schedule":[{"day":2,"time":"07:00","instructor":"ครูเบล"},{"day":4,"time":"19:00","instructor":"ครูเบล"},{"day":6,"time":"17:00","instructor":"ครูเบล"}]}', 110),
+  ('class_program', 'service-kpop', 'K-pop Dance', 'ฟรี · เฉพาะสมาชิก', NULL, '🎤', 'จอง', 'svcclass', 0, '{"service":"service","tab":"class","kind":"free","sport":"gym","short":"K-POP","minutes":60,"capacity":20,"schedule":[{"day":3,"time":"18:00","instructor":"ครูเบล"},{"day":6,"time":"09:00","instructor":"ครูเบล"}]}', 120),
+  ('class_program', 'service-cover-dance', 'Cover Dance', 'ฟรี · เฉพาะสมาชิก', NULL, '✨', 'จอง', 'svcclass', 0, '{"service":"service","tab":"class","kind":"free","sport":"gym","short":"COVER DANCE","minutes":60,"capacity":20,"schedule":[{"day":4,"time":"07:00","instructor":"ครูน้ำ"},{"day":0,"time":"17:00","instructor":"ครูน้ำ"}]}', 130),
+  ('class_program', 'service-circuit', 'Circuit Training · CrossFit', 'Training · CrossFit', NULL, '🏋️', 'จอง', 'svcclass', 0, '{"service":"service","tab":"class","kind":"free","sport":"gym","short":"CIRCUIT","minutes":60,"capacity":20,"schedule":[{"day":2,"time":"19:00","instructor":"โค้ชกอล์ฟ"},{"day":5,"time":"19:30","instructor":"โค้ชกอล์ฟ"}]}', 140);
+
+-- Part 12: Promotion › ดีลประจำสัปดาห์. kind discount (percent off packages of the services in scope,
+-- for the week the member claims it), weekly_coupon (free coupon couponCode for members with checkinDays
+-- check-in days that week) and trainer_bonus (free training hours with the first Personal Trainer
+-- purchase). Insert-only; switch a deal off in AdminConsole › Promotion.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('promotion_deal', 'deal-package-10', 'ส่วนลดแพ็กเกจ 10%', 'ลดทันทีทุกแพ็กเกจ Fitness · Swim · Pilates · Airfit สัปดาห์นี้เท่านั้น', NULL, '🏷️', 'รับดีล', 'plans', 0, '{"kind":"discount","percent":10,"scope":["fitness","swim","pilates","airfit"],"tone":"orange"}', 10),
+  ('promotion_deal', 'deal-weekly-coupon', 'แถมคูปองประจำสัปดาห์', 'รับฟรี! คูปอง Fitness 1 ใบ ทุกสัปดาห์ สำหรับสมาชิกที่เช็คอินครบ 3 วัน', NULL, '🎟️', 'รับดีล', 'mycoupons', 0, '{"kind":"weekly_coupon","couponCode":"FIT-WEEKLY-FREE","checkinDays":3,"validityDays":7,"tone":"green"}', 20),
+  ('promotion_deal', 'deal-trainer-2h', 'เทรนฟรี 2 ชั่วโมง กับเทรนเนอร์', 'จอง Personal Trainer ครั้งแรก รับเวลาเทรนฟรีเพิ่ม 2 ชม. มูลค่า 3,000 ฿', NULL, '🏋️', 'จองเลย', 'trainer', 0, '{"kind":"trainer_bonus","hours":2,"value":3000,"tone":"blue"}', 30);
+
+-- Part 12: Promotion › Member: unlimited monthly packages at the PPA Member price. Bought only after the
+-- 6-digit PPA member number and a one-time code to the member's phone (lib/ppa-member.ts). An unlimited
+-- Airfit or Pilates package books the group classes without coupons (class metadata.membershipServices).
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('membership_plan', 'member-swim-unlimited', 'แพ็กเกจสระว่ายน้ำ Member', 'ใช้ไม่จำกัด · รายเดือน', NULL, '🏊', NULL, 'promotion', 5000, '{"tab":"member","memberOnly":true,"label":"แพ็กเกจสระว่ายน้ำ","months":1,"pausesAllowed":0,"services":["swim"]}', 300),
+  ('membership_plan', 'member-airfit-unlimited', 'แพ็กเกจ Airfit Member', 'ใช้ไม่จำกัด · รายเดือน', NULL, '🪂', NULL, 'promotion', 5000, '{"tab":"member","memberOnly":true,"label":"แพ็กเกจ Airfit","months":1,"pausesAllowed":0,"services":["airfit"]}', 310),
+  ('membership_plan', 'member-pilates-unlimited', 'แพ็กเกจ Pilates Member', 'ใช้ไม่จำกัด · รายเดือน', NULL, '🤸', NULL, 'promotion', 5000, '{"tab":"member","memberOnly":true,"label":"แพ็กเกจ Pilates","months":1,"pausesAllowed":0,"services":["pilates"]}', 320);
+
+-- One-time (marker ppa-part-6-12-v1): bring classes seeded by the previous release to the part 6-12
+-- design, only where they still carry their seeded values (back-office edits are kept):
+-- HYROX Class 10 places every hour 08:00-20:00; Airfit instructor name "ครูมายด์"; Pilates Reformer Group
+-- with instructors 01/02/03 and a 3-person minimum; Rent Room as Private Room 01-03 in 1.5-hour rounds;
+-- notes of 1/1 Reformer and Duo; short timetable names; Fitness 12 months listed after 1 and 6 months;
+-- the old Pilates Group 10 pack (8,500 ฿) replaced by the Reformer Group packs.
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.capacity', 10, '$.times', JSON_ARRAY('08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'))
+WHERE content_type = 'class_program' AND slug = 'hyrox-class' AND JSON_VALUE(metadata, '$.capacity') = '12' AND JSON_LENGTH(metadata, '$.times') = 5
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.instructors[0].name', 'ครูมายด์', '$.membershipServices', JSON_ARRAY('airfit'))
+WHERE content_type = 'class_program' AND slug = 'airfit-group' AND JSON_VALUE(metadata, '$.instructors[0].name') = 'ครูนายต์'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items
+SET body = 'หมายเหตุ: คลาสกลุ่ม (มากกว่า 3 คน) · สามารถใช้ร่วมกันกับคลาส Airfit Bungee ได้',
+    metadata = JSON_SET(metadata, '$.minPeople', 3, '$.membershipServices', JSON_ARRAY('pilates'), '$.instructors', JSON_ARRAY(JSON_OBJECT('name', 'ครูมายด์', 'from', '08:00', 'to', '12:00'), JSON_OBJECT('name', 'ครูเบล', 'from', '12:00', 'to', '16:00'), JSON_OBJECT('name', 'ครูน้ำ', 'from', '16:00', 'to', '21:00')))
+WHERE content_type = 'class_program' AND slug = 'pilates-group' AND JSON_EXTRACT(metadata, '$.instructors') IS NULL AND JSON_EXTRACT(metadata, '$.minPeople') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items
+SET title = 'Pilates Rent Private Room', subtitle = 'เช่าห้อง Private 1.5 ชั่วโมง',
+    metadata = JSON_SET(metadata, '$.subgroup', 'Private Room', '$.minutes', 90, '$.times', JSON_ARRAY('08:00', '09:30', '11:00', '12:30', '14:00', '15:30', '17:00', '18:30', '20:00', '21:30'), '$.resources', JSON_ARRAY('ห้อง 01', 'ห้อง 02', 'ห้อง 03'), '$.resourceLabel', 'เลือกห้อง')
+WHERE content_type = 'class_program' AND slug = 'pilates-rent-room' AND JSON_EXTRACT(metadata, '$.resources') IS NULL AND JSON_VALUE(metadata, '$.minutes') = '60'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items SET body = 'หมายเหตุ: ในกรณีห้อง Private ไม่ว่าง อาจต้องเรียนในห้องคลาส Reformer และมีนักเรียนคนอื่นร่วมใช้ห้อง'
+WHERE content_type = 'class_program' AND slug = 'pilates-private-reformer' AND body IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items SET body = 'หมายเหตุ: ตัวโปรแกรมขึ้นอยู่กับนักเรียนและผู้ฝึกสอน — Reformer พร้อมกันในห้องคลาส หรือเรียนสลับกันในห้อง Private'
+WHERE content_type = 'class_program' AND slug = 'pilates-duo' AND body IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.trainerMatch', IF(slug LIKE 'airfit-%', 'airfit', 'pilates'))
+WHERE content_type = 'class_program' AND slug IN ('airfit-private-1', 'airfit-private-2', 'pilates-private-all', 'pilates-private-reformer', 'pilates-duo') AND JSON_EXTRACT(metadata, '$.trainerMatch') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.short', CASE slug WHEN 'hyrox-class' THEN 'HYROX' WHEN 'airfit-group' THEN 'AIRFIT' ELSE 'PILATES' END)
+WHERE content_type = 'class_program' AND slug IN ('hyrox-class', 'airfit-group', 'pilates-group') AND JSON_EXTRACT(metadata, '$.short') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE app_content_items SET sort_order = sort_order + 30
+WHERE content_type = 'membership_plan' AND slug IN ('fitness-12m', 'fitness-swim-12m', 'fitness-hyrox-12m') AND sort_order IN (110, 111, 112)
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+UPDATE coupons SET active = FALSE
+WHERE code = 'PILATES-GROUP-10' AND price = 8500 AND metadata IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'ppa-part-6-12-v1');
+INSERT IGNORE INTO schema_markers (name) VALUES ('ppa-part-6-12-v1');
+
 -- Site settings read by the member app. Insert-only, edit them in AdminConsole (content type site_setting).
 -- support-contact: phone, email, LINE ID/link and opening hours on the Help page.
 INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
@@ -634,6 +1117,15 @@ VALUES
 INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, active, sort_order)
 VALUES
   ('site_setting', 'receipt-info', 'ข้อมูลหัวใบเสร็จ', 'ใช้พิมพ์ใบเสร็จ ไม่ต้องเปิดใช้งาน', NULL, '🧾', NULL, NULL, 0, '{"businessName":"PPA Power Play Sport Club","branch":"สำนักงานใหญ่","address":"","taxId":"","phone":"","vatRegistered":false,"footer":"ขอบคุณที่ใช้บริการ"}', FALSE, 30);
+
+-- skill-rating: Buffet Rank ELO (start rating, K factor, provisional K for the first games) and the
+-- skill tiers by rating (Skill Rating Matrix). member-tiers: member levels by money spent in the last
+-- 12 months (Visit, Gold, Platinum, Wisdom) with the benefits shown in the app. Both are read by the
+-- server (lib/rank.ts, lib/member-tier.ts), so they stay OFF; review the thresholds before opening.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, active, sort_order)
+VALUES
+  ('site_setting', 'skill-rating', 'เกณฑ์ระดับฝีมือ (Skill Rating)', 'ใช้คำนวณคะแนน Buffet Rank ไม่ต้องเปิดใช้งาน', NULL, '🎯', NULL, NULL, 0, '{"start":1000,"k":32,"provisionalGames":10,"provisionalK":48,"tiers":[{"name":"มือใหม่","min":0},{"name":"ฝึกหน้าบ้าน","min":1050},{"name":"พอตัว","min":1150},{"name":"แข่งขัน","min":1300}]}', FALSE, 40),
+  ('site_setting', 'member-tiers', 'ระดับสมาชิก', 'ใช้คำนวณระดับสมาชิกจากยอดใช้จ่าย 12 เดือน ไม่ต้องเปิดใช้งาน', NULL, '💎', NULL, NULL, 0, '{"tiers":[{"name":"Visit","min":0,"benefits":[]},{"name":"Gold","min":20000,"benefits":[]},{"name":"Platinum","min":60000,"benefits":[]},{"name":"Wisdom","min":150000,"benefits":[]}]}', FALSE, 50);
 
 -- privacy-policy: PDPA notice members accept in the app. Seeded OFF as a draft. The owner reviews the text,
 -- keeps or changes metadata.version, then activates it. Members are asked again whenever the version changes.

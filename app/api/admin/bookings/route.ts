@@ -2,14 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { adminSessionCookieName, assertAdminRequest, getAdminIdentity } from "@/lib/admin-auth";
 import { createPublicId, pool, query, transaction } from "@/lib/db";
-import { buildSlotRange, expirePendingBookings, isPastSlot, rateForSlot } from "@/lib/booking-rules";
+import { buildSlotRange, expirePendingBookings, isPastSlot } from "@/lib/booking-rules";
+import { rateCard, rateForSlot } from "@/lib/court-pricing";
+import { restoreClassCoupon } from "@/lib/class-booking";
 import { counterBookingSchema, weeklyDates, type CounterBooking } from "@/lib/counter-booking";
-import { courtConflict } from "@/lib/court-schedule";
+import { courtConflict, linkedCourts, placeholders } from "@/lib/court-schedule";
 import { notifyMember, pushAfterResponse, pushText } from "@/lib/notify";
 import { parseJsonBody, validationErrorResponse } from "@/lib/security";
 import { WALK_IN_LINE_ID, walkInUserId } from "@/lib/walk-in";
 
-type CourtRow = { id: number; name: string; capacity: number; hourlyRate: number | null; status: string; sportId: number; sportName: string; baseRate: number };
+type CourtRow = { id: number; name: string; capacity: number; hourlyRate: number | null; courtNightRate?: number | null; status: string; sportId: number; sportName: string; baseRate: number; nightRate?: number | null; nightFrom?: number | null };
 type Created = { bookingNo: string; startsAt: string; endsAt: string; amount: number; status: string };
 type Skipped = { date: string; reason: "booked" | "blocked" | "past" | "closed" };
 
@@ -42,6 +44,9 @@ export async function POST(request: NextRequest) {
     return validationErrorResponse(error);
   }
 
+  // Courts sharing the floor with this one (the indoor basketball court and volleyball): locked and
+  // checked together, in id order, so the same space is never booked twice across sports.
+  const linked = await linkedCourts((sql, params) => query(sql, params), [input.courtId]);
   const conn = await pool.getConnection();
   const stop = async (body: Record<string, unknown>, status: number) => {
     await conn.rollback();
@@ -49,8 +54,9 @@ export async function POST(request: NextRequest) {
   };
   try {
     await conn.beginTransaction();
+    await conn.execute(`SELECT id FROM courts WHERE id IN (${placeholders(linked.length)}) ORDER BY id FOR UPDATE`, linked);
     const [courtRows] = await conn.execute(
-      "SELECT c.id, c.name, c.capacity, c.hourly_rate hourlyRate, c.status, s.id sportId, s.name_th sportName, s.base_rate baseRate FROM courts c JOIN sports s ON s.id = c.sport_id WHERE c.id = ? FOR UPDATE",
+      "SELECT c.id, c.name, c.capacity, c.hourly_rate hourlyRate, c.night_rate courtNightRate, c.status, s.id sportId, s.name_th sportName, s.base_rate baseRate, s.night_rate nightRate, s.night_from nightFrom FROM courts c JOIN sports s ON s.id = c.sport_id WHERE c.id = ? FOR UPDATE",
       [input.courtId],
     );
     const court = (courtRows as CourtRow[])[0];
@@ -83,9 +89,9 @@ export async function POST(request: NextRequest) {
       const range = buildSlotRange(date, input.time, input.durationHours);
       if (!range) { skipped.push({ date, reason: "closed" }); continue; }
       if (isPastSlot(date, input.time)) { skipped.push({ date, reason: "past" }); continue; }
-      const conflict = await courtConflict(conn, court.id, range.startsAt, range.endsAt);
+      const conflict = await courtConflict(conn, linked, range.startsAt, range.endsAt);
       if (conflict) { skipped.push({ date, reason: conflict }); continue; }
-      const amount = rateForSlot(Number(court.baseRate), input.time, input.durationHours, court.hourlyRate);
+      const amount = rateForSlot(rateCard(court, { hourlyRate: court.hourlyRate, nightRate: court.courtNightRate }), input.time, input.durationHours);
       const bookingNo = createPublicId("BK");
       const status = input.payNow ? "paid" : "pending_payment";
       const [result] = await conn.execute(
@@ -138,14 +144,16 @@ export async function PUT(request: NextRequest) {
 
   if (body.status === "paid") return NextResponse.json({ message: "กรุณายืนยันผ่านรายการชำระเงิน" }, { status: 400 });
   const failure = await transaction(async (connection) => {
-    const [rows] = await connection.execute("SELECT id, status FROM bookings WHERE booking_no = ? LIMIT 1 FOR UPDATE", [body.bookingNo]);
-    const booking = (rows as { id: number; status: string }[])[0];
+    const [rows] = await connection.execute("SELECT id, status, user_id userId, user_coupon_id userCouponId FROM bookings WHERE booking_no = ? LIMIT 1 FOR UPDATE", [body.bookingNo]);
+    const booking = (rows as { id: number; status: string; userId?: number; userCouponId?: number | null }[])[0];
     if (!booking) return NextResponse.json({ message: "ไม่พบรายการจอง" }, { status: 404 });
     if (!canTransition(booking.status, body.status)) return NextResponse.json({ message: "เปลี่ยนสถานะรายการนี้ไม่ได้" }, { status: 409 });
     await connection.execute(
       "UPDATE bookings SET status = ?, cancelled_at = IF(? = 'cancelled', NOW(), cancelled_at), cancel_reason = IF(? = 'cancelled', ?, cancel_reason), checked_in_at = IF(? = 'checked_in', NOW(), checked_in_at) WHERE id = ?",
       [body.status, body.status, body.status, body.reason || "admin cancelled", body.status, booking.id],
     );
+    // A class booked with a coupon gets its coupon use back when staff cancel it.
+    if (body.status === "cancelled" && booking.status !== "cancelled" && booking.userCouponId && booking.userId) await restoreClassCoupon(connection, Number(booking.userCouponId), Number(booking.userId));
     await connection.execute("INSERT INTO admin_audit_logs (action, target_type, target_id, metadata) VALUES ('booking.status', 'bookings', ?, JSON_OBJECT('fromStatus', ?, 'toStatus', ?, 'reason', ?))", [
       body.bookingNo, booking.status, body.status, body.reason || null,
     ]);

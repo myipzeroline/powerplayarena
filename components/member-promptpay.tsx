@@ -4,26 +4,36 @@ import { useEffect, useState } from "react";
 import { money, Top, LoadingNote } from "@/components/member-ui";
 import { localeTag, t } from "@/lib/i18n";
 
-type PromptPayQr = { paymentNo: string; amount: number; itemName?: string | null; qr: string; payee: { name: string; account: string }; slipUploadedAt?: string | null; holdSeconds?: number | null };
+type PromptPayQr = { paymentNo: string; amount: number; itemName?: string | null; qr: string | null; qrExpired?: boolean; qrExpiresIn?: number | null; payee: { name: string; account: string }; slipUploadedAt?: string | null; holdSeconds?: number | null; original?: number | null };
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; data: PromptPayQr; payBy: number | null }
+  | { status: "ready"; data: PromptPayQr; expiresAt: number | null }
   | { status: "expired" }
   | { status: "unconfigured" }
   | { status: "closed" }
   | { status: "error" };
 
-// PromptPay checkout: QR with the exact amount, then the member attaches the transfer slip
-// for staff to confirm (rights are granted only after confirmation). Court bookings show the
-// 15-minute deadline; a slip sent in time keeps the court reserved until staff decide.
+// แก้ 6: "สแกนชำระเงิน" — the amount, the item, the PromptPay QR of PPA Power Play Sport Club, how long
+// the QR is valid ("QR หมดอายุใน 04:56") and a button to save the QR. The member then attaches the
+// transfer slip for staff to confirm (rights are granted only after confirmation). A court or class
+// booking shows its 15-minute hold; a package QR lasts 15 minutes and can be issued again.
 const clock = (time: number) => new Date(time).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
+const countdown = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
+function readyState(data: PromptPayQr): LoadState {
+  // A booking's QR lasts as long as its hold (servers before the QR window only sent holdSeconds).
+  const seconds = typeof data.qrExpiresIn === "number" ? data.qrExpiresIn : typeof data.holdSeconds === "number" ? data.holdSeconds : null;
+  return { status: "ready", data, expiresAt: seconds !== null && seconds > 0 ? Date.now() + seconds * 1000 : null };
+}
 
 export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: string; onBack: () => void; onDone: () => void }) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [revision, setRevision] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [uploaded, setUploaded] = useState(false);
+  const [renewing, setRenewing] = useState(false);
   const [message, setMessage] = useState("");
+  const [tick, setTick] = useState(() => Date.now());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -32,8 +42,7 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
         const body = await response.json().catch(() => ({}));
         if (controller.signal.aborted) return;
         if (response.ok) {
-          const data = body as PromptPayQr;
-          setState({ status: "ready", data, payBy: typeof data.holdSeconds === "number" && data.holdSeconds > 0 ? Date.now() + data.holdSeconds * 1000 : null });
+          setState(readyState(body as PromptPayQr));
           setUploaded(Boolean(body.slipUploadedAt));
         } else if (response.status === 409 && body.code === "BOOKING_EXPIRED") setState({ status: "expired" });
         else if (response.status === 404 && body.code === "PROMPTPAY_NOT_CONFIGURED") setState({ status: "unconfigured" });
@@ -43,6 +52,18 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
       .catch(() => { if (!controller.signal.aborted) setState({ status: "error" }); });
     return () => controller.abort();
   }, [paymentNo, revision]);
+
+  // The countdown runs while the QR is on screen.
+  const expiresAt = state.status === "ready" ? state.expiresAt : null;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+  const secondsLeft = expiresAt ? Math.max(0, Math.ceil((expiresAt - tick) / 1000)) : null;
+  const ready = state.status === "ready" ? state.data : null;
+  const isBooking = typeof ready?.holdSeconds === "number";
+  const qrGone = Boolean(ready && (ready.qrExpired || !ready.qr || (secondsLeft === 0 && !uploaded)));
 
   async function upload(file: File) {
     if (file.size > 5 * 1024 * 1024) {
@@ -70,6 +91,23 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
     }
   }
 
+  async function renewQr() {
+    if (renewing) return;
+    setRenewing(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/payments/promptpay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paymentNo }), cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) setState(readyState(body as PromptPayQr));
+      else if (response.status === 409) setState({ status: "closed" });
+      else setMessage(body.message || "สร้าง QR ใหม่ไม่สำเร็จ");
+    } catch {
+      setMessage("network.error");
+    } finally {
+      setRenewing(false);
+    }
+  }
+
   const slipInput = (
     <label className={uploaded ? "slip-upload done" : "slip-upload"}>
       <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ""; }} />
@@ -80,7 +118,7 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
 
   return (
     <div className="page pay-qr-page">
-      <Top title={t("ชำระเงินด้วยพร้อมเพย์")} onBack={onBack} />
+      <Top title={t("สแกนชำระเงิน")} onBack={onBack} />
       {state.status === "loading" ? (
         <div className="pay-qr-card pay-qr-loading">
           <i className="sk sk-line" aria-hidden="true" />
@@ -89,25 +127,31 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
           <LoadingNote text={t("กำลังโหลด QR...")} />
         </div>
       ) : null}
-      {state.status === "ready" ? (
+      {ready ? (
         <>
-          <div className="pay-qr-card">
-            <span className="pay-qr-brand">PromptPay</span>
-            <strong>{money(state.data.amount)} ฿</strong>
-            {state.data.itemName ? <small>{t(state.data.itemName)}</small> : null}
-            <Image unoptimized width={240} height={240} className="pay-qr-image" alt={t("QR พร้อมเพย์สำหรับชำระเงิน")} src={state.data.qr} />
-            <small>{state.data.payee.name ? `${state.data.payee.name} · ` : ""}{t("พร้อมเพย์ {{value0}}", { value0: state.data.payee.account })}</small>
-            <small>{t("เลขที่รายการ {{value0}}", { value0: state.data.paymentNo })}</small>
-            <a className="pay-qr-save" href={state.data.qr} download={`PPA-${state.data.paymentNo}.png`}>{t("⬇ บันทึกรูป QR")}</a>
+          <div className="pay-scan">
+            <span className="pay-scan-label">{t("ยอดชำระ")}</span>
+            <strong className="pay-scan-amount">{money(ready.amount)} ฿</strong>
+            {ready.original ? <small className="pay-scan-discount">{t("ลดแล้วจาก {{value0}} ฿ (ดีลประจำสัปดาห์)", { value0: money(ready.original) })}</small> : null}
+            {ready.itemName ? <small className="pay-scan-item">{t(ready.itemName)}</small> : null}
+            {ready.qr && !qrGone ? (
+              <div className="pay-scan-qr"><Image unoptimized width={240} height={240} className="pay-qr-image" alt={t("QR พร้อมเพย์สำหรับชำระเงิน")} src={ready.qr} /></div>
+            ) : (
+              <div className="pay-scan-qr expired" role="status">
+                <b>{t("QR หมดอายุแล้ว")}</b>
+                <small>{isBooking ? t("หมดเวลาชำระของการจองนี้แล้ว") : t("กดสร้าง QR ใหม่เพื่อชำระยอดเดิม")}</small>
+              </div>
+            )}
+            <div className="pay-scan-payee"><span className="pay-scan-brand">PromptPay</span><small>{ready.payee.name || t("พร้อมเพย์ {{value0}}", { value0: ready.payee.account })}</small></div>
+            {secondsLeft !== null && !uploaded && !qrGone ? <p className="pay-scan-expiry">{t("QR หมดอายุใน")} <b>{countdown(secondsLeft)}</b></p> : null}
+            <small className="pay-scan-ref">{t("พร้อมเพย์ {{value0}}", { value0: ready.payee.account })} · {t("เลขที่รายการ {{value0}}", { value0: ready.paymentNo })}</small>
           </div>
-          {state.payBy && !uploaded ? <p className="pay-deadline" role="note">{t("⏱ ชำระและแนบสลิปภายใน {{value0}} น. ระบบจะกันสนามไว้ให้จนเจ้าหน้าที่ยืนยัน", { value0: clock(state.payBy) })}</p> : null}
-          <ol className="pay-qr-steps">
-            <li>{t("บันทึกรูป QR หรือกดค้างที่รูปเพื่อบันทึก แล้วสแกนจากแอปธนาคาร")}</li>
-            <li>{t("ตรวจยอดเงินให้ตรงก่อนโอน")}</li>
-            <li>{t("แนบสลิปด้านล่าง เจ้าหน้าที่จะยืนยันและเปิดสิทธิ์ให้")}</li>
-          </ol>
+          {qrGone && !isBooking && !uploaded ? <button type="button" className="primary" disabled={renewing} onClick={() => void renewQr()}>{renewing ? t("กำลังสร้าง QR...") : t("สร้าง QR ใหม่")}</button> : null}
+          {ready.qr && !qrGone ? <a className="ghost pay-qr-save" href={ready.qr} download={`PPA-${ready.paymentNo}.png`}>{t("บันทึกรูป QR")}</a> : null}
+          {ready.holdSeconds && !uploaded && expiresAt ? <p className="pay-deadline" role="note">{t("⏱ ชำระและแนบสลิปภายใน {{value0}} น. ระบบจะกันสนามไว้ให้จนเจ้าหน้าที่ยืนยัน", { value0: clock(expiresAt) })}</p> : null}
           {slipInput}
           {slipMessage}
+          <p className="pay-scan-help">{t("สแกน QR หรือบันทึกรูปแล้วเปิดในแอปธนาคาร โอนยอดให้ตรง แล้วแนบสลิป เจ้าหน้าที่จะยืนยันและเปิดสิทธิ์ให้")}</p>
         </>
       ) : null}
       {state.status === "expired" ? (
@@ -122,7 +166,7 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
       ) : null}
       {state.status === "closed" ? <div className="secure-note"><strong>{t("รายการนี้ไม่ได้รอชำระแล้ว")}</strong><small>{t("ได้รับการยืนยันหรือยกเลิกแล้ว ตรวจสอบได้ในรายการของฉัน")}</small></div> : null}
       {state.status === "error" ? <div role="alert" className="calendar-error">{t("โหลด QR ไม่สำเร็จ")}<button type="button" onClick={() => { setState({ status: "loading" }); setRevision((value) => value + 1); }}>{t("ลองใหม่")}</button></div> : null}
-      <button type="button" className="primary" onClick={onDone}>{t("👛 ดูสถานะในวอลเล็ต")}</button>
+      <button type="button" className="ghost" onClick={onDone}>{t("👛 ดูสถานะในวอลเล็ต")}</button>
     </div>
   );
 }

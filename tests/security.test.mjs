@@ -238,7 +238,7 @@ test("profile cannot modify another staff account", async () => {
 test("catalog ignores client amount and entitlement type", async () => {
   const catalog = load("lib/payment-catalog.ts", { "@/lib/db": { query: async () => [{ title: "Monthly", price: 1900, contentType: "membership_plan" }] } });
   const item = await catalog.resolvePaymentItem({ contentId: 1, amount: 1, itemType: "trainer", itemName: "Annual" });
-  assert.deepEqual(item, { amount: 1900, itemName: "Monthly", itemType: "membership", contentId: 1, grant: {} });
+  assert.deepEqual(item, { amount: 1900, itemName: "Monthly", itemType: "membership", contentId: 1, grant: {}, scope: "fitness", memberOnly: false });
   assert.equal(await catalog.resolvePaymentItem({ amount: 1, itemName: "Annual" }), null);
   assert.equal(await catalog.resolvePaymentItem({ contentId: 1, trainerId: 1, trainerPackage: "Monthly" }), null);
 });

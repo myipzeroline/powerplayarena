@@ -4,7 +4,8 @@ import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 import QRCode from "qrcode";
 
-const base = "http://localhost:3000";
+// The production build to check (npm run start -- -p 3000); RESPONSIVE_BASE picks another port.
+const base = process.env.RESPONSIVE_BASE || "http://localhost:3000";
 const outDir = "/private/tmp/ppa-responsive";
 const fixtureQrSvg = await QRCode.toString("https://example.invalid/qr-test-only", { type: "svg", margin: 1, width: 220 });
 const fixtureQrPng = await QRCode.toDataURL("promptpay-fixture-only", { margin: 2, width: 240 });
@@ -33,13 +34,28 @@ const packageCatalog = [
   catalogItem(206, "time_pass", "Fitness 1 ครั้ง", 200, 10, { tab: "time", group: "1d", variant: "base", label: "1 ครั้ง", days: 1, uses: 1 }, { subtitle: "ใช้ได้ 1 วัน" }),
   catalogItem(207, "time_pass", "Fitness + Swim 1 ครั้ง", 300, 11, { tab: "time", group: "1d", variant: "swim", label: "Fitness + Swim", days: 1, uses: 1 }),
   catalogItem(208, "time_pass", "Fitness 1 สัปดาห์", 1000, 20, { tab: "time", group: "1w", variant: "base", label: "1 สัปดาห์", days: 7 }),
+  // แก้ 7: the Swim page (metadata.page "swim") and แก้ 12: Member-price packages.
+  catalogItem(221, "time_pass", "Swim 1 ครั้ง", 200, 30, { page: "swim", tab: "time", group: "swim-1d", variant: "base", label: "1 ครั้ง", days: 1, uses: 1 }, { subtitle: "ใช้ได้ 1 วัน" }),
+  catalogItem(222, "time_pass", "Swim + Fitness 1 ครั้ง", 300, 31, { page: "swim", tab: "time", group: "swim-1d", variant: "fitness", label: "Swim + Fitness", days: 1, uses: 1 }),
+  catalogItem(223, "time_pass", "Swim + Hyrox 1 ครั้ง", 300, 32, { page: "swim", tab: "time", group: "swim-1d", variant: "hyrox", label: "Swim + Hyrox", days: 1, uses: 1 }),
+  catalogItem(224, "membership_plan", "Swim 1 เดือน", 2000, 150, { page: "swim", tab: "monthly", group: "swim-1m", variant: "base", label: "1 เดือน", months: 1 }, { subtitle: "เข้าใช้ไม่จำกัด" }),
+  catalogItem(225, "membership_plan", "Swim + Fitness 1 เดือน", 2700, 151, { page: "swim", tab: "monthly", group: "swim-1m", variant: "fitness", label: "Swim + Fitness", months: 1 }),
+  catalogItem(226, "membership_plan", "Swim 12 เดือน", 19200, 170, { page: "swim", tab: "monthly", group: "swim-12m", variant: "base", label: "12 เดือน", badge: "คุ้มสุด", months: 12 }),
+  catalogItem(231, "membership_plan", "แพ็กเกจสระว่ายน้ำ Member", 5000, 300, { tab: "member", memberOnly: true, label: "แพ็กเกจสระว่ายน้ำ", months: 1, services: ["swim"] }, { subtitle: "ใช้ไม่จำกัด · รายเดือน", icon: "🏊", targetScreen: "promotion" }),
+  catalogItem(232, "membership_plan", "แพ็กเกจ Airfit Member", 5000, 310, { tab: "member", memberOnly: true, label: "แพ็กเกจ Airfit", months: 1, services: ["airfit"] }, { subtitle: "ใช้ไม่จำกัด · รายเดือน", icon: "🪂", targetScreen: "promotion" }),
   catalogItem(209, "renewal_option", "พักการใช้งานแพ็กเกจ", 500, 10, { kind: "membership_pause", maxDays: 60 }, { subtitle: "หยุดนับอายุแพ็กเกจชั่วคราว สูงสุดไม่เกิน 2 เดือนต่อครั้ง เมื่อกลับมาใช้ วันที่เหลือจะต่อจากเดิม" }),
   catalogItem(210, "renewal_option", "ต่ออายุคูปอง", 500, 20, { kind: "coupon_renewal", months: 1 }, { subtitle: "ขยายวันหมดอายุคูปองออกไปอีก 1 เดือน โดยจำนวนครั้งคงเหลือเท่าเดิม (ใช้ได้เฉพาะคูปองเท่านั้น ไม่รวมแพ็กเกจ)" }),
 ];
 const couponStore = [[10, 1600, 2400, 60, ""], [120, 12000, 18000, 365, "BEST SELLER"]].flatMap(([uses, price, extra, days, badge], index) => [
   { id: 300 + index * 2, code: `FIT-COUPON-${uses}`, name: `คูปอง Fitness ${uses} ใบ`, category: "fitness", price, totalUses: uses, validityDays: days, sortOrder: index * 10, metadata: JSON.stringify({ tab: "coupon", group: `c${uses}`, variant: "base", ...(badge ? { badge } : {}) }) },
   { id: 301 + index * 2, code: `FIT-SWIM-COUPON-${uses}`, name: `คูปอง Fitness + Swim ${uses} ใบ`, category: "fitness-swim", price: extra, totalUses: uses, validityDays: days, sortOrder: index * 10 + 1, metadata: JSON.stringify({ tab: "coupon", group: `c${uses}`, variant: "swim", label: "Fitness + Swim" }) },
-]).concat([{ id: 399, code: "PILATES-GROUP-10", name: "Pilates Group 10 ครั้ง", category: "pilates", price: 8500, totalUses: 10, validityDays: 60, sortOrder: 0, metadata: null }]);
+]).concat([[10, 1600, 2400, 60, ""], [120, 12000, 18000, 365, "BEST SELLER"]].flatMap(([uses, price, extra, days, badge], index) => [
+  { id: 350 + index * 2, code: `SWIM-COUPON-${uses}`, name: `คูปอง Swim ${uses} ใบ`, category: "swim", price, totalUses: uses, validityDays: days, sortOrder: 50 + index * 10, metadata: JSON.stringify({ page: "swim", tab: "coupon", group: `s${uses}`, variant: "base", label: "Swim", ...(badge ? { badge } : {}) }) },
+  { id: 351 + index * 2, code: `SWIM-FIT-COUPON-${uses}`, name: `คูปอง Swim + Fitness ${uses} ใบ`, category: "fitness-swim", price: extra, totalUses: uses, validityDays: days, sortOrder: 51 + index * 10, metadata: JSON.stringify({ page: "swim", tab: "coupon", group: `s${uses}`, variant: "fitness", label: "Swim + Fitness" }) },
+])).concat([{ id: 399, code: "PILATES-GROUP-10", name: "Pilates Group 10 ครั้ง", category: "pilates", price: 8500, totalUses: 10, validityDays: 60, sortOrder: 0, metadata: null }])
+  .concat([{ id: 393, code: "PILATES-ROOM-1", name: "Pilates Rent Private Room 1 ครั้ง", category: "pilates-rent-room", price: 700, totalUses: 1, validityDays: 30, sortOrder: 156, metadata: JSON.stringify({ program: "pilates-rent-room", label: "1 ครั้ง", note: "เช่าห้อง 1.5 ชั่วโมง" }) }])
+  .concat([[1, 590, 1, 30, "1 ครั้ง"], [10, 4900, 10, 60, "10 ครั้ง"]].map(([uses, price, total, days, label], index) => ({ id: 380 + index, code: `HYROX-CLASS-${uses}`, name: `HYROX Class ${label}`, category: "hyrox-class", price, totalUses: total, validityDays: days, sortOrder: 110 + index, metadata: JSON.stringify({ program: "hyrox-class", label }) })))
+  .concat([{ id: 390, code: "AIRFIT-P1-TRIAL", name: "Airfit Private 1:1 2 Trial", category: "airfit-private-1", price: 1590, totalUses: 2, validityDays: 30, sortOrder: 121, metadata: JSON.stringify({ program: "airfit-private-1", label: "2 Trial", note: "ทดลองครั้งแรก", oncePerMember: true }) }, { id: 391, code: "AIRFIT-GROUP-50", name: "Airfit Group Class 50 ครั้ง", category: "airfit-group", price: 22000, totalUses: 50, validityDays: 365, sortOrder: 135, metadata: JSON.stringify({ program: "airfit-group", label: "50 ครั้ง", badge: "Grand Opening" }) }, { id: 392, code: "PILATES-PA-10", name: "Pilates Private 1/1 All 10 ครั้ง", category: "pilates-private-all", price: 10900, totalUses: 10, validityDays: 90, sortOrder: 142, metadata: JSON.stringify({ program: "pilates-private-all", label: "10 ครั้ง" }) }]);
 const ledgerNote = "ซื้อคูปอง คูปอง Fitness 10 ใบ";
 // Coin rewards and club settings (support contact, PDPA policy) edited in AdminConsole.
 const launchContent = [
@@ -50,7 +66,10 @@ const launchContent = [
 ];
 const member = {
   user, wallet: { balance: 2000, coinBalance: 10, pointBalance: 100 }, sports: [{ id: 1, slug: "badminton", name: "Badminton", icon: "PPA", requiresBooking: true, baseRate: 200 }], bookings,
-  coupons: [{ id: 401, code: "FIT-COUPON-10", name: "คูปอง Fitness 10 ใบ", category: "fitness", remainingUses: 7, totalUses: 10, purchasedAt: isoIn(-10), expiresAt: isoIn(50) }],
+  coupons: [{ id: 401, code: "FIT-COUPON-10", name: "คูปอง Fitness 10 ใบ", category: "fitness", remainingUses: 7, totalUses: 10, purchasedAt: isoIn(-10), expiresAt: isoIn(50) }, { id: 403, code: "HYROX-CLASS-10", name: "HYROX Class 10 ครั้ง", category: "hyrox-class", remainingUses: 2, totalUses: 10, purchasedAt: isoIn(-5), expiresAt: isoIn(55) }],
+  memberTier: { name: "Gold", min: 20000, benefits: [], spend: 30000, next: { name: "Platinum", min: 60000, remaining: 30000 }, progress: 25, tiers: [{ name: "Visit", min: 0, benefits: [] }, { name: "Gold", min: 20000, benefits: [] }, { name: "Platinum", min: 60000, benefits: [] }, { name: "Wisdom", min: 150000, benefits: [] }] },
+  skillRatings: [{ sportId: 1, slug: "badminton", name: "Badminton", icon: "🏸", rating: 1180, games: 12, wins: 7, losses: 5, tier: "พอตัว" }],
+  skillTiers: [{ name: "มือใหม่", min: 0 }, { name: "ฝึกหน้าบ้าน", min: 1050 }, { name: "พอตัว", min: 1150 }, { name: "แข่งขัน", min: 1300 }],
   expiredCoupons: [{ id: 402, code: "FIT-COUPON-30", name: "คูปอง Fitness 30 ใบ", category: "fitness", remainingUses: 4, totalUses: 30, purchasedAt: isoIn(-130), expiresAt: isoIn(-3) }],
   trainers: [trainer],
   groups: [
@@ -105,6 +124,126 @@ const dashboardFixture = {
     { id: 10, displayName: "สมาชิกหมดวันนี้", memberCode: "PPA-0010", phone: null, planName: "Fitness 1 เดือน", endsAt: `${bangkokDay(0)}T23:59:00+07:00` },
   ] },
 };
+// PPA app analysis fixtures: Big Screen guide, Buffet Rank, classes, transaction history, sport page.
+const wallAt = (offsetMinutes) => new Date(Date.now() + 7 * 3600 * 1000 + offsetMinutes * 60000).toISOString().slice(0, 19).replace("T", " ");
+const screenPrograms = [
+  { id: 1, title: "BWF World Tour Finals", subtitle: "Badminton · semi-final", icon: "🏸", zone: "ZONE A", startsAt: wallAt(-30), endsAt: wallAt(90), metadata: null },
+  { id: 2, title: "NBA Finals · Game 3 with a long title for narrow screens", subtitle: "Basketball · USA", icon: "🏀", zone: "ZONE B", startsAt: wallAt(120), endsAt: wallAt(240), metadata: null },
+  { id: 3, title: "FIFA World Cup 2026 · Round of 16", subtitle: "Football · USA", icon: "⚽", zone: "ARENA", startsAt: `${bangkokDay(1)} 19:30:00`, endsAt: `${bangkokDay(1)} 21:30:00`, metadata: null },
+];
+const rankSlot = (date, from, to, extra = {}) => ({ date, from, to, startsAt: `${date} ${from}:00`, sessionId: null, status: "none", taken: 0, paid: 0, left: 16, joinable: true, courtBusy: false, matched: false, closesAt: `${String(Number(from.slice(0, 2)) - 1).padStart(2, "0")}:50`, matchAt: `${String(Number(from.slice(0, 2)) - 1).padStart(2, "0")}:00`, mine: null, cancelReason: null, ...extra });
+const rankView = {
+  sport: { id: 1, slug: "badminton", name: "Badminton" },
+  rating: { rating: 1180, games: 12, wins: 7, losses: 5, tier: "พอตัว", tierMin: 1150, next: { name: "แข่งขัน", min: 1300 } },
+  tiers: [{ name: "มือใหม่", min: 0 }, { name: "ฝึกหน้าบ้าน", min: 1050 }, { name: "พอตัว", min: 1150 }, { name: "แข่งขัน", min: 1300 }],
+  rooms: [
+    { id: 4, slug: "badminton-beginner", title: "มือใหม่", levelName: "มือใหม่", icon: "🌱", kind: "buffet", teamSize: 2, courtName: "สนาม 7", price: 100, capacity: 16, minPlayers: 4, rules: "แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่", prize: "อันดับ 1–3 ของรอบรับ Coin สะสม", prizeCoins: "5,3,2", matchMinutes: 60, closeMinutes: 10, slots: [rankSlot(bangkokDay(0), "18:00", "20:00", { sessionId: 3, status: "open", taken: 9, paid: 7, left: 7, matched: true }), rankSlot(bangkokDay(0), "20:00", "22:00"), rankSlot(bangkokDay(1), "18:00", "20:00")] },
+    { id: 5, slug: "badminton-casual", title: "ฝึกหน้าบ้าน", levelName: "ฝึกหน้าบ้าน", icon: "🏸", kind: "buffet", teamSize: 2, courtName: "สนาม 8", price: 100, capacity: 16, minPlayers: 4, rules: "แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่", prize: null, prizeCoins: "5,3,2", matchMinutes: 60, closeMinutes: 10, slots: [rankSlot(bangkokDay(0), "18:00", "20:00", { courtBusy: true, joinable: false }), rankSlot(bangkokDay(0), "20:00", "22:00", { left: 0, taken: 16, joinable: false })] },
+  ],
+};
+const rankDetail = {
+  session: { id: 3, startsAt: `${bangkokDay(0)} 18:00:00`, endsAt: `${bangkokDay(0)} 20:00:00`, status: "open", matched: true, cancelReason: null },
+  room: { title: "มือใหม่", icon: "🌱", kind: "buffet", teamSize: 2, courtName: "สนาม 7", capacity: 16, minPlayers: 4, prize: "อันดับ 1–3 ของรอบรับ Coin สะสม", prizeCoins: "5,3,2" },
+  players: ["Ann", "Ben", "Cat", "Dan", "Eve"].map((name, index) => ({ userId: index + 1, name, tier: "พอตัว", rating: 1100 + index * 20, paid: index < 4, checkedIn: index === 0, queue: index + 1 })),
+  pairing: { teams: [{ no: 1, rating: 1130, players: [{ userId: 1, name: "Ann", tier: "พอตัว" }, { userId: 4, name: "Dan", tier: "พอตัว" }] }, { no: 2, rating: 1130, players: [{ userId: 2, name: "Ben", tier: "พอตัว" }, { userId: 3, name: "Cat", tier: "พอตัว" }] }], reserves: [{ userId: 5, name: "Eve", tier: "พอตัว" }] },
+  games: [{ id: 1, teamA: [{ userId: 1, name: "Ann", tier: "พอตัว" }, { userId: 4, name: "Dan", tier: "พอตัว" }], teamB: [{ userId: 2, name: "Ben", tier: "พอตัว" }, { userId: 3, name: "Cat", tier: "พอตัว" }], winner: "a", scoreA: 21, scoreB: 17, teamANo: 1, teamBNo: 2 }],
+  onCourt: [{ no: 1, players: [{ userId: 1, name: "Ann", tier: "พอตัว" }, { userId: 4, name: "Dan", tier: "พอตัว" }] }, { no: 2, players: [{ userId: 2, name: "Ben", tier: "พอตัว" }, { userId: 3, name: "Cat", tier: "พอตัว" }] }],
+  queue: [],
+  standings: [{ userId: 1, name: "Ann", tier: "พอตัว", wins: 1, played: 1, gain: 16 }, { userId: 2, name: "Ben", tier: "พอตัว", wins: 0, played: 1, gain: -16 }],
+  awards: [],
+};
+const hourly = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
+const classProgram = (id, slug, title, service, tab, kind, extra = {}) => ({ id, slug, title, subtitle: null, body: null, icon: { hyrox: "🔥", airfit: "🪂", pilates: "🤸", service: "🧘" }[service], price: 0, service, tab, group: null, subgroup: null, label: null, short: null, kind, sport: service, times: hourly, minutes: 60, capacity: 12, weekdays: [0, 1, 2, 3, 4, 5, 6], schedule: [], couponCategories: [], membershipServices: [], instructors: [], resources: [], resourceLabel: null, minPeople: 0, confirmHours: 2, weeks: 0, simulations: 0, trainerLink: false, trainerMatch: null, timetable: false, sortOrder: id, ...extra });
+const clockAfter = (time, minutes) => { const total = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + minutes; return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`; };
+const weekly = (rows) => ({ schedule: rows.map(([day, time, instructor]) => ({ day, time, instructor })), times: [...new Set(rows.map(([, time]) => time))].sort(), weekdays: [...new Set(rows.map(([day]) => day))].sort() });
+const classPrograms = {
+  hyrox: [
+    classProgram(11, "hyrox-simulation", "Hyrox Simulation", "hyrox", "simulation", "session", { price: 1300, subtitle: "จำลองการแข่งขันเต็มรูปแบบ · ใช้เวลาประมาณ 1 – 2.30 ชม.", times: ["08:00", "09:30", "11:00", "12:30", "14:00", "15:30", "17:00", "18:30"], minutes: 150, capacity: 4, couponCategories: ["hyrox-simulation"] }),
+    classProgram(12, "hyrox-series-4w", "HYROX Series 4 สัปดาห์", "hyrox", "series", "series", { price: 3500, label: "4 สัปดาห์", body: "Private Zone + Online Program", weeks: 4, simulations: 1, capacity: 2 }),
+    classProgram(13, "hyrox-series-8w", "HYROX Series 8 สัปดาห์", "hyrox", "series", "series", { price: 6500, label: "8 สัปดาห์", body: "Private Zone + Online Program", weeks: 8, simulations: 2, capacity: 2 }),
+    classProgram(14, "hyrox-class", "HYROX Class", "hyrox", "class", "coupon", { body: "คูปองนี้ใช้ได้กับคลาส Hyrox, Deka และ Spartan (รวมคลาส CrossFit ทั้งหมด) — ช่วงแรกจะเน้นเปิดสอนคลาส Hyrox เป็นหลัก", times: ["09:00", "12:00", "17:30", "18:30", "19:30"], couponCategories: ["hyrox-class", "hyrox"] }),
+  ],
+  airfit: [
+    classProgram(21, "airfit-private-1", "Airfit Private 1:1", "airfit", "private", "coupon", { group: "Private 1:1", capacity: 1, couponCategories: ["airfit-private-1"], trainerLink: true }),
+    classProgram(22, "airfit-private-2", "Airfit Private 1:2", "airfit", "private", "coupon", { group: "Private 1:2", capacity: 1, couponCategories: ["airfit-private-2"], trainerLink: true }),
+    classProgram(23, "airfit-group", "Airfit Group Class", "airfit", "class", "coupon", { body: "สามารถใช้ร่วมกันกับคลาส Pilates Reformer ได้", couponCategories: ["airfit-group", "pilates"], instructors: [{ name: "Coach Nat", from: "08:00", to: "12:00" }, { name: "Coach Bell", from: "12:00", to: "16:00" }, { name: "Coach Nam", from: "16:00", to: "21:00" }] }),
+  ],
+  pilates: [
+    classProgram(31, "pilates-private-all", "Pilates Private 1/1 All", "pilates", "private", "coupon", { group: "1/1 All", capacity: 1, couponCategories: ["pilates-private-all"], trainerLink: true }),
+    classProgram(32, "pilates-private-reformer", "Pilates Private 1/1 Reformer", "pilates", "private", "coupon", { group: "1/1 Reformer", capacity: 1, couponCategories: ["pilates-private-reformer"], trainerLink: true }),
+    classProgram(34, "pilates-rent-room", "Pilates Rent Private Room", "pilates", "private", "coupon", { group: "Rent Room", subgroup: "Private Room", subtitle: "เช่าห้อง Private 1.5 ชั่วโมง", times: ["08:00", "09:30", "11:00", "12:30", "14:00", "15:30", "17:00", "18:30", "20:00", "21:30"], minutes: 90, capacity: 1, couponCategories: ["pilates-rent-room"], resources: ["ห้อง 01", "ห้อง 02", "ห้อง 03"], resourceLabel: "เลือกห้อง" }),
+    classProgram(35, "pilates-rent-reformer", "Pilates Rent Reformer", "pilates", "private", "coupon", { group: "Rent Room", subgroup: "Reformer", subtitle: "เช่าเครื่อง Reformer 1 ชั่วโมง", capacity: 1, couponCategories: ["pilates-rent-reformer"], resources: Array.from({ length: 10 }, (_, index) => `เครื่อง ${String(index + 1).padStart(2, "0")}`), resourceLabel: "เลือกเครื่อง" }),
+    classProgram(33, "pilates-group", "Pilates Reformer Group", "pilates", "group", "coupon", { subtitle: "Reformer Group · 10 คน/รอบ", short: "PILATES", capacity: 10, minPeople: 3, couponCategories: ["pilates", "airfit-group"], instructors: [{ name: "Coach Mind", from: "08:00", to: "12:00" }, { name: "Coach Bell", from: "12:00", to: "16:00" }, { name: "Coach Nam", from: "16:00", to: "21:00" }], timetable: true }),
+  ],
+  service: [
+    classProgram(41, "service-yoga", "Yoga & Stretching", "service", "class", "free", { subtitle: "Stretching · ฟรี", short: "YOGA", capacity: 20, timetable: true, ...weekly([[0, "09:00", "Coach Oy"], [1, "07:00", "Coach Oy"], [2, "18:00", "Coach Oy"], [3, "07:00", "Coach Oy"], [4, "18:00", "Coach Oy"], [5, "07:00", "Coach Oy"], [6, "18:00", "Coach Oy"]]) }),
+    classProgram(42, "service-zumba", "Zumba", "service", "class", "free", { subtitle: "ฟรี · เฉพาะสมาชิก", icon: "💃", short: "ZUMBA", capacity: 20, timetable: true, ...weekly([[2, "07:00", "Coach Bell"], [4, "19:00", "Coach Bell"], [6, "17:00", "Coach Bell"]]) }),
+  ],
+};
+const timetableRows = [classPrograms.service[0], classPrograms.service[1], classPrograms.pilates.at(-1)].map((program) => ({ programId: program.id, slug: program.slug, service: program.service, kind: program.kind, short: program.short, title: program.title, icon: program.icon, capacity: program.capacity, days: [1, 2, 3, 4, 5, 6, 0].map((day) => ({ day, slots: (program.schedule.length ? program.schedule.filter((entry) => entry.day === day).map((entry) => entry.time) : program.times).map((time) => ({ time, endTime: `${String(Number(time.slice(0, 2)) + 1).padStart(2, "0")}:${time.slice(3)}`, instructor: program.schedule.find((entry) => entry.day === day && entry.time === time)?.instructor || program.instructors.find((row) => row.from <= time && time < row.to)?.name || null })) })).filter((entry) => entry.slots.length) }));
+// Back office › Classes: two classes with bookings at 18:00; Promotion: deals, Member packages, PPA members.
+const adminClassesFixture = (date) => ({
+  date,
+  programs: [classPrograms.pilates.at(-1), classPrograms.service[0], classPrograms.hyrox[0]].map((program) => ({ id: program.id, slug: program.slug, title: program.title, subtitle: program.subtitle, body: null, icon: program.icon, price: program.price, metadata: JSON.stringify({ service: program.service, kind: program.kind, tab: program.tab, capacity: program.capacity, minutes: program.minutes, ...(program.schedule.length ? { schedule: program.schedule } : { times: program.times }), ...(program.minPeople ? { minPeople: program.minPeople } : {}), ...(program.instructors.length ? { instructors: program.instructors } : {}), ...(program.couponCategories.length ? { couponCategories: program.couponCategories } : {}) }), sortOrder: program.sortOrder, active: true, program, problem: null })),
+  bookings: [
+    { id: 1, bookingNo: "BK-CLS-1", classKey: "pilates-group", time: "18:00", status: "paid", amount: 0, userCouponId: 70, resource: null, trainerName: null, displayName: "Ann", memberCode: "PPA-0001", phone: "0812345678", metadata: null, checkedInAt: null, cancelReason: null, taken: 1 },
+    { id: 2, bookingNo: "BK-CLS-2", classKey: "pilates-group", time: "18:00", status: "paid", amount: 0, userCouponId: null, resource: null, trainerName: null, displayName: "Ben", memberCode: "PPA-0002", phone: null, metadata: JSON.stringify({ package: { kind: "membership", id: 5, title: "แพ็กเกจ Pilates Member" } }), checkedInAt: null, cancelReason: null, taken: 1 },
+  ],
+});
+const adminPromotionsFixture = {
+  week: { key: "2026-11-09", lastDay: "2026-11-15" },
+  deals: [
+    { id: 701, contentType: "promotion_deal", slug: "deal-package-10", title: "ส่วนลดแพ็กเกจ 10%", subtitle: "ลดทันทีทุกแพ็กเกจ", icon: "🏷️", actionLabel: "รับดีล", price: 0, metadata: JSON.stringify({ kind: "discount", percent: 10, scope: ["fitness", "swim", "pilates", "airfit"] }), active: true, claimsThisWeek: 12, claimsLastWeek: 30 },
+    { id: 702, contentType: "promotion_deal", slug: "deal-weekly-coupon", title: "แถมคูปองประจำสัปดาห์", subtitle: "เช็คอินครบ 3 วัน", icon: "🎟️", actionLabel: "รับดีล", price: 0, metadata: JSON.stringify({ kind: "weekly_coupon", couponCode: "FIT-WEEKLY-FREE", checkinDays: 3, validityDays: 7 }), active: true, claimsThisWeek: 4, claimsLastWeek: 9 },
+    { id: 703, contentType: "promotion_deal", slug: "deal-trainer-2h", title: "เทรนฟรี 2 ชั่วโมง กับเทรนเนอร์", subtitle: "จอง PT ครั้งแรก", icon: "🏋️", actionLabel: "จองเลย", price: 0, metadata: JSON.stringify({ kind: "trainer_bonus", hours: 2, value: 3000 }), active: false, claimsThisWeek: 0, claimsLastWeek: 0 },
+  ],
+  packages: [{ id: 231, contentType: "membership_plan", slug: "member-swim-unlimited", title: "แพ็กเกจสระว่ายน้ำ Member", subtitle: "ใช้ไม่จำกัด · รายเดือน", icon: "🏊", actionLabel: null, price: 5000, metadata: JSON.stringify({ tab: "member", memberOnly: true, label: "แพ็กเกจสระว่ายน้ำ", months: 1, services: ["swim"] }), active: true }],
+  memberStats: { verifiedThisWeek: 3, paidThisWeek: 2 },
+};
+const adminPpaMembers = { members: [{ id: 1, memberNo: "123456", fullName: "สมาชิก PPA ทดสอบชื่อยาวสำหรับหน้าจอแคบ", phone: "0812345678", status: "active", expiresOn: "2027-12-31", note: null, verifiedAt: "2026-11-12T03:00:00.000Z", appName: "Member Test", appCode: "PPA-0001" }], totals: { total: 1, active: 1 } };
+const promotionsFixture = {
+  week: { key: "2026-11-09", lastDay: "2026-11-15" },
+  deals: [
+    { id: 701, slug: "deal-package-10", kind: "discount", title: "ส่วนลดแพ็กเกจ 10%", subtitle: "ลดทันทีทุกแพ็กเกจ Fitness · Swim · Pilates · Airfit สัปดาห์นี้เท่านั้น", icon: "🏷️", actionLabel: "รับดีล", targetScreen: "plans", percent: 10, scope: ["fitness", "swim", "pilates", "airfit"], checkinDays: 3, couponCode: null, validityDays: 7, hours: 2, value: 0, tone: "orange", claimed: false },
+    { id: 702, slug: "deal-weekly-coupon", kind: "weekly_coupon", title: "แถมคูปองประจำสัปดาห์", subtitle: "รับฟรี! คูปอง Fitness 1 ใบ ทุกสัปดาห์ สำหรับสมาชิกที่เช็คอินครบ 3 วัน", icon: "🎟️", actionLabel: "รับดีล", targetScreen: "mycoupons", percent: 0, scope: [], checkinDays: 3, couponCode: "FIT-WEEKLY-FREE", validityDays: 7, hours: 2, value: 0, tone: "green", claimed: false, checkins: 1, eligible: false },
+    { id: 703, slug: "deal-trainer-2h", kind: "trainer_bonus", title: "เทรนฟรี 2 ชั่วโมง กับเทรนเนอร์", subtitle: "จอง Personal Trainer ครั้งแรก รับเวลาเทรนฟรีเพิ่ม 2 ชม. มูลค่า 3,000 ฿", icon: "🏋️", actionLabel: "จองเลย", targetScreen: "trainer", percent: 0, scope: [], checkinDays: 3, couponCode: null, validityDays: 7, hours: 2, value: 3000, tone: "blue", claimed: false, bonus: "available" },
+  ],
+  discount: null,
+  verification: null,
+  otpDelivery: "screen",
+};
+const classDays = (service) => classPrograms[service].map((program, index) => ({ programId: program.id, open: true, resource: program.resources[0] || null, trainerId: null, slots: program.times.map((time, slotIndex) => ({ time, endTime: clockAfter(time, program.minutes), taken: (slotIndex * 3 + index) % (program.capacity + 1), capacity: program.capacity, status: slotIndex === 0 ? "past" : (slotIndex * 3 + index) % (program.capacity + 1) >= program.capacity ? "full" : "available", mine: slotIndex === 2 && index === 0, instructor: program.instructors.find((row) => row.from <= time && time < row.to)?.name || null, resource: program.resources[0] || null })) }));
+const historyFixture = {
+  payments: [
+    { id: 30, paymentNo: "PAY-H-30", method: "wallet", amount: 100, status: "paid", createdAt: isoIn(-1), paidAt: isoIn(-1), itemName: "Buffet Rank · Beginner · 18:00–20:00", itemType: "booking", refundStatus: null, refundTo: null, cancelReason: null },
+    { id: 29, paymentNo: "PAY-H-29", method: "promptpay", amount: 2000, status: "created", createdAt: isoIn(-2), paidAt: null, itemName: "Fitness 1 เดือน", itemType: "membership", refundStatus: null, refundTo: null, cancelReason: null },
+    { id: 28, paymentNo: "PAY-H-28", method: "wallet", amount: 100, status: "refunded", createdAt: isoIn(-3), paidAt: isoIn(-3), itemName: "Buffet Rank · Beginner · 20:00–22:00", itemType: "booking", refundStatus: "done", refundTo: "wallet", cancelReason: null },
+    { id: 27, paymentNo: "PAY-H-27", method: "promptpay", amount: 1000, status: "paid", createdAt: isoIn(-4), paidAt: isoIn(-4), itemName: "เติมเงิน Wallet", itemType: "wallet_topup", refundStatus: null, refundTo: null, cancelReason: null },
+  ],
+  coins: [{ id: 9, kind: "coin_earn", coinDelta: 5, note: null, createdAt: isoIn(-1) }, { id: 8, kind: "coin_redeem", coinDelta: -5, note: null, createdAt: isoIn(-2) }],
+};
+const availabilityCourts = [
+  { id: 1, name: "Court A", zone: null, kind: null, capacity: 4, dayRate: 200, nightRate: 300, sharedWith: [], live: { status: "booked", until: "19:00" } },
+  { id: 2, name: "Court B", zone: null, kind: null, capacity: 4, dayRate: 200, nightRate: 300, sharedWith: [6], live: { status: "free" } },
+  { id: 3, name: "Court C", zone: null, kind: null, capacity: 4, dayRate: 200, nightRate: 300, sharedWith: [], live: { status: "in_use", until: "20:00" } },
+];
+const availabilityDay = (date) => ({
+  date, hours: { open: 8, close: 21, nightFrom: 16 }, rates: { dayRate: 200, nightRate: 300 }, courts: availabilityCourts,
+  slots: availabilityCourts.flatMap((court) => hourly.map((time) => {
+    const status = time === "08:00" ? "past" : time === "17:00" ? "full" : "available";
+    return { courtId: court.id, courtName: court.name, zone: null, kind: null, capacity: 4, time, status, available: status === "available", rate: Number(time.slice(0, 2)) >= 16 ? 300 : 200, period: Number(time.slice(0, 2)) >= 16 ? "night" : "day", ...(time === "17:00" && court.id === 2 ? { sharedWith: 6 } : {}) };
+  })),
+});
+const adminRankSnapshot = (date) => ({
+  date,
+  rooms: [{ id: 4, sportId: 1, sportName: "แบดมินตัน", slug: "badminton-beginner", title: "มือใหม่", levelName: "มือใหม่", icon: "🌱", kind: "buffet", teamSize: 2, courtId: 1, courtName: "Court A", price: 100, capacity: 16, minPlayers: 4, slots: "18:00-20:00,20:00-22:00", weekdays: "0123456", rules: "แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่", prize: null, prizeCoins: "5,3,2", matchMinutes: 60, closeMinutes: 10, active: 1, sortOrder: 10 }],
+  sessions: [{ id: 3, roomId: 4, startsAt: `${date} 18:00:00`, endsAt: `${date} 20:00:00`, status: "closed", matchedAt: `${date} 17:00:00`, cancelReason: null, taken: 5, paid: 4, games: 1 }],
+  sports: [{ id: 1, slug: "badminton", name: "แบดมินตัน", icon: "🏸" }], courts: [{ id: 1, sportId: 1, name: "Court A", status: "available" }],
+  leaders: [{ userId: 1, name: "Ann", memberCode: "PPA-0001", rating: 1196, games: 13, wins: 8, losses: 5 }],
+});
+const adminSports = [{ id: 1, slug: "badminton", name: "แบดมินตัน", icon: "🏸", requiresBooking: 1, baseRate: 200, nightRate: null, nightFrom: 16, openHour: 8, closeHour: 21, active: 1 }, { id: 3, slug: "basketball", name: "บาสเกตบอล", icon: "🏀", requiresBooking: 1, baseRate: 800, nightRate: 1200, nightFrom: 16, openHour: 8, closeHour: 21, active: 1 }];
+const rankRequests = [];
+const classRequests = [];
 // Reports cards: month-to-date SQL figures (lib/report-figures.ts shape).
 const reportFigures = {
   period: { from: `${bangkokDay(0).slice(0, 8)}01`, to: bangkokDay(0) },
@@ -177,13 +316,19 @@ try {
   const bookingStatusRequests = [];
   const deleteRequests = [];
   const saleRequests = [];
+  // Member checkouts (packages and coupons) open the QR page with what was bought.
+  const memberPayments = [];
+  const claimRequests = [];
+  let emptyTimetable = false;
+  const verifyRequests = [];
   const nativeDialogs = [];
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("dialog", (dialog) => { nativeDialogs.push(dialog.message()); void dialog.dismiss(); });
   await page.route("**/__responsive__/**", async (route) => {
-    if (route.request().url().endsWith("bundle.js")) return route.fulfill({ contentType: "text/javascript", body: js });
-    return route.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="th" class="${fontClass}"><head><meta name="viewport" content="width=device-width,initial-scale=1">${/\/__responsive__\/(admin|receipt|notices)/.test(route.request().url()) ? adminStyles : styles}</head><body><div id="root"></div><script src="/__responsive__/bundle.js"></script></body></html>` });
+    // UTF-8 like Next.js serves it: Thai inside regular expressions (court names, weekday names) must decode as written.
+    if (route.request().url().endsWith("bundle.js")) return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
+    return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><html lang="th" class="${fontClass}"><head><meta name="viewport" content="width=device-width,initial-scale=1">${/\/__responsive__\/(admin|receipt|notices)/.test(route.request().url()) ? adminStyles : styles}</head><body><div id="root"></div><script src="/__responsive__/bundle.js"></script></body></html>` });
   });
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -257,7 +402,16 @@ try {
     if (url.pathname === "/api/courts/availability" && availabilityDelayMs) await new Promise((resolve) => setTimeout(resolve, availabilityDelayMs));
     if (url.pathname === "/api/bootstrap" && bootstrapDelayMs) await new Promise((resolve) => setTimeout(resolve, bootstrapDelayMs));
     if (url.pathname === "/api/bootstrap") return failBootstrap ? route.fulfill({ status: 503, json: { message: "Service unavailable" } }) : route.fulfill({ json: { ...(emptyMember ? { ...member, bookings: [], memberships: [] } : member), ...(consentDue ? { consent: { acceptedAt: null, version: null } } : {}) } });
+    if ((url.pathname === "/api/payments" || url.pathname === "/api/coupons/buy") && route.request().method() === "POST") {
+      const input = route.request().postDataJSON();
+      const item = input.contentId ? packageCatalog.find((row) => row.id === input.contentId) : input.couponId ? couponStore.find((row) => row.id === input.couponId) : null;
+      const paymentNo = `PAY-UI-${memberPayments.length + 1}`;
+      memberPayments.push({ ...input, path: url.pathname, paymentNo, amount: Number(item?.price || 0), itemName: item ? item.title || item.name : "Booking" });
+      return route.fulfill({ status: 201, json: { ok: true, paymentNo, status: input.method === "wallet" ? "paid" : "created" } });
+    }
     if (url.pathname === "/api/payments/promptpay") {
+      const created = memberPayments.find((payment) => payment.paymentNo === url.searchParams.get("paymentNo"));
+      if (created) return route.fulfill({ json: { paymentNo: created.paymentNo, amount: created.amount, itemName: created.itemName, qr: fixtureQrPng, qrExpired: false, qrExpiresIn: 900, payee: { name: "PPA Power Play Sport Club", account: "••••••5678" }, slipUploadedAt: null, holdSeconds: null, original: null } });
       if (promptPayMode === "expired") return route.fulfill({ status: 409, json: { code: "BOOKING_EXPIRED", message: "หมดเวลาชำระของการจองนี้แล้ว" } });
       return route.fulfill({ json: { paymentNo: url.searchParams.get("paymentNo"), amount: 300, itemName: "Badminton - Court A", qr: fixtureQrPng, payee: { name: "PPA Power Play", account: "••••••5678" }, slipUploadedAt: null, holdSeconds: 600 } });
     }
@@ -278,16 +432,46 @@ try {
         const days = Array.from({ length: 31 }, (_, index) => new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10)).filter((date) => date.startsWith(month));
         return route.fulfill({ json: { days: days.map((date, index) => ({ date, status: index === days.length - 1 ? "full" : "available", availableSlots: index === days.length - 1 ? 0 : 2 })) } });
       }
-      return route.fulfill({ json: { slots: [
-        { courtId: 1, courtName: "Court A", time: "08:00", capacity: 4, rate: 200, available: false, status: "past" },
-        { courtId: 1, courtName: "Court A", time: "17:00", capacity: 4, rate: 300, available: false, status: "full" },
-        { courtId: 1, courtName: "Court A", time: "18:00", capacity: 4, rate: 300, available: true, status: "available" },
-      ] } });
+      return route.fulfill({ json: availabilityDay(url.searchParams.get("date")) });
     }
     if (url.pathname === "/api/bookings" && route.request().method() === "POST") {
       bookingRequests.push(route.request().postDataJSON());
       return route.fulfill({ status: 409, json: { message: "ช่วงเวลานี้ถูกจองแล้ว" } });
     }
+    if (url.pathname === "/api/screen-programs") return route.fulfill({ json: { programs: screenPrograms } });
+    if (url.pathname === "/api/rank") return route.fulfill({ json: rankView });
+    if (url.pathname === "/api/rank/session") return route.fulfill({ json: rankDetail });
+    if (url.pathname === "/api/rank/join" && route.request().method() === "POST") {
+      rankRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { booking: { booking_no: "BK-RANK-UI", title: "🌱 Buffet Rank · มือใหม่ · 20:00–22:00", amount: 100, status: "pending_payment" }, existing: false } });
+    }
+    if (url.pathname === "/api/classes/timetable") return route.fulfill({ json: { rows: emptyTimetable ? [] : timetableRows } });
+    if (url.pathname === "/api/promotions") return route.fulfill({ json: promotionsFixture });
+    if (url.pathname === "/api/promotions/claim" && route.request().method() === "POST") {
+      claimRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { ok: true, slug: "deal-package-10", kind: "discount", percent: 10, until: "2026-11-15", coupon: null } });
+    }
+    if (url.pathname === "/api/member-verify" && route.request().method() === "POST") {
+      verifyRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { phone: "081-xxx-5678", expiresIn: 300, devCode: "1234" } });
+    }
+    if (url.pathname === "/api/member-verify/confirm" && route.request().method() === "POST") {
+      verifyRequests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, memberNo: "123456", name: "Member Test", minutes: 30 } });
+    }
+    if (url.pathname === "/api/classes") return route.fulfill({ json: { service: url.searchParams.get("service"), date: url.searchParams.get("date"), programs: classPrograms[url.searchParams.get("service")] || [], days: classPrograms[url.searchParams.get("service")] ? classDays(url.searchParams.get("service")) : [] } });
+    if (url.pathname === "/api/classes/reserve" && route.request().method() === "POST") {
+      classRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { booking: { booking_no: "BK-CLASS-UI", status: "paid", amount: 0 }, paid: true, coupon: { name: "HYROX Class 10 ครั้ง", remaining: 1 } } });
+    }
+    if (url.pathname === "/api/wallet/history") return route.fulfill({ json: url.searchParams.get("kind") === "coins" ? { kind: "coins", coins: historyFixture.coins, next: null } : { kind: url.searchParams.get("kind"), payments: historyFixture.payments, next: null } });
+    if (url.pathname === "/api/admin/rank") return route.fulfill({ json: adminRankSnapshot(url.searchParams.get("date") || bangkokDay(0)) });
+    if (url.pathname === "/api/admin/rank/session") return route.fulfill({ json: { ...rankDetail, room: { ...rankDetail.room, price: 100 } } });
+    if (url.pathname === "/api/admin/screen-programs") return route.fulfill({ json: { programs: screenPrograms.map((program) => ({ ...program, startsAt: program.startsAt.slice(0, 16), endsAt: program.endsAt.slice(0, 16), status: "active" })) } });
+    if (url.pathname === "/api/admin/sports") return route.fulfill({ json: { sports: adminSports } });
+    if (url.pathname === "/api/admin/classes") return route.fulfill({ json: adminClassesFixture(url.searchParams.get("date") || bangkokDay(0)) });
+    if (url.pathname === "/api/admin/promotions") return route.fulfill({ json: adminPromotionsFixture });
+    if (url.pathname === "/api/admin/ppa-members") return route.fulfill({ json: adminPpaMembers });
     if (url.pathname === "/api/qr") {
       if (qrMode === "success") return route.fulfill({ json: { svg: fixtureQrSvg, title: "PPA", expiresIn: 30 } });
       return route.fulfill({ status: qrMode === "failure" ? 503 : 404, json: { message: "QR unavailable" } });
@@ -297,11 +481,184 @@ try {
   const viewports = [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }, { width: 844, height: 390 }];
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
-    for (const screen of ["home", "sports", "courts", "mybooking", "trainer", "profile", "scan", "plans", "mycoupons", "coupon", "groups", "gymnos", "wallet", "reward", "help", "visits"]) {
-      const entryScreen = { courts: "sports", reward: "home", visits: "membership" }[screen] || screen;
+    for (const screen of ["home", "sports", "courts", "courts-rank", "courts-groups", "mybooking", "trainer", "profile", "scan", "plans", "swim", "mycoupons", "coupon", "groups", "gymnos", "wallet", "reward", "help", "visits", "livetv", "hyrox", "airfit", "pilates", "pilates-rent", "svcclass", "classschedule", "promotion", "memverify", "mystatus", "buyhistory"]) {
+      const entryScreen = { courts: "sports", "courts-rank": "sports", "courts-groups": "sports", reward: "home", visits: "membership", mystatus: "home", buyhistory: "wallet", swim: "gymnos", "pilates-rent": "pilates", svcclass: "gymnos", memverify: "promotion" }[screen] || screen;
       await page.goto(`${base}/__responsive__/member?screen=${entryScreen}`);
       await page.locator(".phone > .content").waitFor();
-      if (screen === "courts") await page.locator('.prototype-list button').first().click();
+      if (screen.startsWith("courts")) await page.locator('.prototype-list button').first().click();
+      if (screen === "courts-rank") {
+        await page.getByRole("tab", { name: "Buffet Rank", exact: true }).click();
+        await page.locator(".rank-room").first().waitFor();
+        assert.match(await page.locator(".rank-level").innerText(), /พอตัว · 1,180 คะแนน/, "my level and rating");
+        assert.match(await page.locator(".rank-room").first().innerText(), /เหลือ 7 \/ 16 ที่/, "places left of the chosen time");
+        assert.match(await page.locator(".rank-room").first().innerText(), /ต่ำกว่า 4 คน ระบบคืนเงินอัตโนมัติ/);
+        assert.ok(await page.locator(".rank-room").nth(1).locator(".join-btn").isDisabled(), "a time whose court is taken cannot be joined");
+        assert.match(await page.locator(".rank-room").nth(1).locator(".join-btn").innerText(), /สนามไม่ว่างรอบนี้/);
+        await page.locator(".rank-room").first().locator(".rank-link").first().click();
+        await page.getByRole("dialog").locator(".rank-list li").first().waitFor();
+        assert.equal(await page.getByRole("dialog").locator(".rank-list li").count(), 5, "players in payment order");
+        await page.getByRole("dialog").getByRole("tab", { name: "การจัดคู่", exact: true }).click();
+        assert.match(await page.getByRole("dialog").innerText(), /กำลังลงสนาม: ทีม 1 พบ ทีม 2[\s\S]*ตัวสำรอง: Eve/);
+        const sheet = await page.getByRole("dialog").locator(".rank-sheet").boundingBox();
+        assert.ok(sheet.x >= 0 && sheet.x + sheet.width <= viewport.width + 1, `rank sheet fits ${viewport.width}`);
+        await page.getByRole("dialog").getByRole("button", { name: "ปิด", exact: true }).click();
+        if (viewport.width === 390) {
+          await page.locator(".rank-room").first().locator(".rank-slots button").nth(1).click();
+          await page.locator(".rank-room").first().locator(".join-btn").click();
+          const joinConfirm = page.getByRole("dialog", { name: "เข้าร่วม Buffet Rank?" });
+          await joinConfirm.waitFor();
+          assert.match(await joinConfirm.innerText(), /100 ฿[\s\S]*15 นาที/);
+          await joinConfirm.getByRole("button", { name: "เข้าร่วมและชำระเงิน", exact: true }).click();
+          await page.locator(".pay-summary").waitFor();
+          assert.deepEqual(rankRequests.at(-1), { roomId: 4, startsAt: `${bangkokDay(0)} 20:00:00` });
+          if (viewport.width === 390) await page.screenshot({ path: `${outDir}/rank-payment-390.png`, fullPage: true });
+          await page.getByRole("button", { name: "ย้อนกลับ" }).first().click();
+          await page.locator(".sport-page").waitFor();
+        }
+      }
+      if (screen === "courts-groups") {
+        await page.getByRole("tab", { name: "ก๊วน", exact: true }).click();
+        await page.locator(".group-rules").waitFor();
+        assert.equal(await page.locator(".group-rules li").count(), 3, "the three group rules");
+        await page.getByRole("button", { name: /อันดับก๊วน/ }).click();
+        await page.locator(".group-ranking li").first().waitFor();
+      }
+      if (screen === "livetv") {
+        await page.locator(".screen-row").first().waitFor();
+        assert.equal(await page.locator(".screen-row.live").count(), 1, "the program on now is LIVE");
+        assert.match(await page.locator(".screen-row.live").innerText(), /LIVE[\s\S]*BWF World Tour Finals[\s\S]*ZONE A/);
+        await page.getByRole("tab", { name: /พรุ่งนี้/ }).click();
+        assert.match(await page.locator(".screen-guide").innerText(), /FIFA World Cup 2026[\s\S]*ARENA/);
+      }
+      if (["hyrox", "airfit", "pilates", "pilates-rent"].includes(screen)) await page.locator(".class-page").waitFor();
+      if (screen === "swim") {
+        await page.locator(".gx").filter({ hasText: "SWIM" }).click();
+        await page.locator(".plans-page").waitFor();
+        assert.deepEqual(await page.locator(".plans-label").allInnerTexts(), ["TIME · รายครั้ง", "MONTHLY · รายเดือน"]);
+        assert.equal(await page.locator(".pkg-row").filter({ hasText: "Fitness (12 เดือน)" }).count(), 0, "only the Swim page's packages");
+        await page.locator(".extra-toggle").first().click();
+        assert.match(await page.locator(".extra-row").first().innerText(), /Swim \+ Fitness[\s\S]*200 \+ 100 ฿[\s\S]*300 ฿/, "the bundle, what it adds and its price");
+        await page.getByRole("tab", { name: "Coupon", exact: true }).click();
+        assert.match(await page.locator(".coupon-row").first().innerText(), /10 ใบ[\s\S]*ใช้งานได้ 2 เดือน · เฉลี่ย 160 ฿\/วัน[\s\S]*1,600 ฿/);
+        assert.match(await page.locator(".coupon-row").nth(1).innerText(), /BEST SELLER[\s\S]*120 ใบ/);
+        for (const toggle of await page.locator(".extra-toggle").all()) await toggle.click();
+        const overflow = await page.locator(".content").evaluate((node) => node.scrollWidth - node.clientWidth);
+        assert.ok(overflow <= 1, `swim coupons ${viewport.width}: ${overflow}`);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/swim-coupons-390.png`, fullPage: true });
+      }
+      if (screen === "pilates-rent") {
+        await page.locator(".gx").first().click();
+        await page.getByRole("tab", { name: "Rent Room", exact: true }).click();
+        await page.getByRole("tab", { name: "Private Room", exact: true }).waitFor();
+        assert.equal(await page.locator(".resource-grid button").count(), 3, "rooms 01-03");
+        assert.match(await page.locator(".slot-cell").nth(1).innerText(), /09:30 – 11:00/, "1.5-hour rounds as ranges");
+        await page.getByRole("tab", { name: "Reformer", exact: true }).click();
+        assert.equal(await page.locator(".resource-grid button").count(), 10, "machines 01-10");
+        await page.locator(".resource-grid button").nth(4).click();
+        assert.equal(await page.locator(".resource-grid button.on").innerText(), "เครื่อง 05");
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/pilates-rent-390.png`, fullPage: true });
+      }
+      if (screen === "svcclass") {
+        await page.locator(".gx").filter({ hasText: "SERVICE CLASS" }).click();
+        await page.locator(".gx").filter({ hasText: "YOGA" }).waitFor();
+        assert.equal(await page.locator(".gx").count(), 3, "two free classes and the 30-day timetable");
+        await page.locator(".gx").filter({ hasText: "YOGA" }).click();
+        await page.locator(".class-program").waitFor();
+        assert.match(await page.locator(".coupon-balance").innerText(), /คลาสฟรี · ไม่ต้องใช้คูปอง[\s\S]*Active Member[\s\S]*20 คน/);
+        assert.equal(await page.locator(".member-needed").count(), 1, "no package: the member is told what is needed");
+        assert.match(await page.locator(".class-program").innerText(), /จองฟรีทันที \(ต้องมีสถานะสมาชิก\)/);
+        assert.equal(await page.locator(".week-strip button").count(), 30, "a month of days");
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/service-class-390.png`, fullPage: true });
+      }
+      if (screen === "classschedule") {
+        await page.locator(".tt-week").waitFor();
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/timetable-390.png`, fullPage: true });
+        assert.equal(await page.locator(".tt-week-row.head span").count(), 7);
+        assert.ok(await page.locator(".tt-cell").filter({ hasText: "YOGA" }).count() >= 7, "Yoga every day of the fixture week");
+        assert.ok(await page.locator(".tt-cell").filter({ hasText: /PILATES/ }).filter({ hasText: /13 รอบ/ }).count() >= 1, "an hourly class shows as one span");
+        await page.getByRole("tab", { name: "ZUMBA", exact: true }).click();
+        assert.equal(await page.locator(".tt-row").count(), 3);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/timetable-zumba-390.png`, fullPage: true });
+        await page.locator(".tt-row").first().click();
+        await page.locator(".class-program").waitFor();
+        assert.match(await page.locator(".class-page").innerText(), /Zumba/, "a timetable time opens its class page");
+      }
+      if (screen === "promotion") {
+        await page.locator(".deal-card").first().waitFor();
+        assert.equal(await page.locator(".deal-card").count(), 3);
+        assert.match(await page.locator(".deal-card").nth(1).innerText(), /เช็คอินแล้ว 1\/3 วันในสัปดาห์นี้/);
+        assert.equal(await page.locator(".deal-card").nth(1).locator(".deal-action").isDisabled(), true, "not enough check-ins yet");
+        if (viewport.width === 390) {
+          await page.locator(".deal-card").first().locator(".deal-action").click();
+          await page.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("รับดีลแล้ว"));
+          assert.deepEqual(claimRequests.at(-1), { slug: "deal-package-10" });
+        }
+        await page.getByRole("tab", { name: "Member", exact: true }).click();
+        assert.equal(await page.locator(".member-pack").count(), 2);
+        assert.match(await page.locator(".member-pack").first().innerText(), /แพ็กเกจสระว่ายน้ำ[\s\S]*5,000 ฿/);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/promotion-member-390.png`, fullPage: true });
+      }
+      if (screen === "memverify") {
+        await page.getByRole("tab", { name: "Member", exact: true }).click();
+        await page.locator(".member-pack").first().click();
+        await page.locator(".verify-page").waitFor();
+        for (const key of "123456") await page.locator(".keypad button").filter({ hasText: new RegExp(`^${key}$`) }).click();
+        assert.equal(await page.locator(".verify-display input").inputValue(), "123456");
+        await page.getByRole("button", { name: "ส่งรหัส OTP", exact: true }).click();
+        await page.locator(".otp-boxes").waitFor();
+        assert.match(await page.locator(".verify-lead").innerText(), /081-xxx-5678/);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/member-otp-390.png`, fullPage: true });
+        if (viewport.width === 390) {
+          for (const key of "1234") await page.locator(".keypad button").filter({ hasText: new RegExp(`^${key}$`) }).click();
+          await page.locator(".pay-scan").waitFor();
+          assert.deepEqual(verifyRequests.slice(-2), [{ memberNo: "123456" }, { memberNo: "123456", code: "1234" }]);
+          assert.equal(memberPayments.at(-1).contentId, 231, "verified: straight on to the QR payment");
+          assert.match(await page.locator(".pay-scan").innerText(), /5,000 ฿[\s\S]*แพ็กเกจสระว่ายน้ำ Member/);
+        }
+      }
+      if (screen === "hyrox") {
+        await page.locator(".class-hero strong").filter({ hasText: "1,300" }).waitFor();
+        await page.getByRole("tab", { name: "Series", exact: true }).click();
+        assert.equal(await page.locator(".pack-list .pkg-row").count(), 2, "Series packages");
+        await page.getByRole("tab", { name: "Class", exact: true }).click();
+        assert.match(await page.locator(".coupon-balance").innerText(), /2/, "the member's HYROX class vouchers");
+        assert.equal(await page.locator(".pack-list .pkg-row").count(), 2, "HYROX class voucher packs");
+        if (viewport.width === 390) {
+          await page.locator(".slot-cell.available").first().click();
+          const reserve = page.getByRole("dialog", { name: /^จอง .*HYROX/ });
+          await reserve.waitFor();
+          assert.match(await reserve.innerText(), /ใช้คูปอง 1 ครั้ง \(เหลือ 1 ครั้งหลังจอง\)/);
+          await reserve.getByRole("button", { name: "ยืนยันการจอง", exact: true }).click();
+          await page.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("จองคลาสแล้ว"));
+          assert.equal(classRequests.at(-1).programId, 14);
+        }
+      }
+      if (screen === "airfit") {
+        assert.equal(await page.getByRole("tab", { name: "Private 1:2", exact: true }).count(), 1, "Private 1:1 and 1:2");
+        await page.getByRole("button", { name: /เลือกผู้สอน/ }).waitFor();
+        await page.getByRole("tab", { name: "Class", exact: true }).click();
+        assert.equal(await page.locator(".instructor-row").count(), 3, "instructors by time of day");
+        assert.match(await page.locator(".pack-list").innerText(), /Grand Opening/);
+      }
+      if (screen === "pilates") {
+        await page.locator(".gx").first().click();
+        assert.equal(await page.getByRole("tab", { name: "1/1 Reformer", exact: true }).count(), 1);
+        assert.match(await page.locator(".coupon-balance").innerText(), /0/);
+      }
+      if (screen === "mystatus") {
+        await page.locator(".home-bubble.level").click();
+        await page.locator(".tier-card").waitFor();
+        assert.match(await page.locator(".tier-card").innerText(), /Gold[\s\S]*30,000[\s\S]*Platinum/);
+        assert.equal(await page.locator(".skill-matrix [role=row]").count(), 2, "header and one sport");
+      }
+      if (screen === "buyhistory") {
+        await page.getByRole("button", { name: /ประวัติธุรกรรมทั้งหมด/ }).click();
+        await page.locator(".history-row").first().waitFor();
+        assert.equal(await page.locator(".history-row").count(), 4);
+        assert.match(await page.locator(".history-row").nth(2).innerText(), /คืนเข้าเครดิตในแอป[\s\S]*คืนเงินแล้ว/);
+        await page.getByRole("tab", { name: "Coin", exact: true }).click();
+        await page.locator(".history-row").filter({ hasText: "+5 Coin" }).waitFor();
+      }
       if (screen === "reward") {
         await page.locator(".home-bubble.reward").click();
         assert.equal(await page.locator(".coin-reward-list button").count(), 3, "My reward right + 2 catalog rewards");
@@ -323,23 +680,26 @@ try {
         assert.equal(await page.getByText('Premium Member', { exact: true }).count(), 0, 'Inactive members must not be labeled premium');
       }
       if (screen === "plans") {
-        // Every package tab, with Extra panels open, must fit the viewport.
-        for (const tab of ["Time", "Coupon", "ต่ออายุ", "Monthly"]) {
+        // Package (TIME and MONTHLY) and Coupon tabs, with every Extra panel open, must fit the viewport.
+        for (const tab of ["Coupon", "Package"]) {
           await page.getByRole("tab", { name: tab, exact: true }).click();
           for (const toggle of await page.locator(".extra-toggle").all()) await toggle.click();
-          if (tab === "ต่ออายุ") {
-            await page.locator(".renew-card").waitFor();
-            const contentOverflow = await page.locator(".content").evaluate((node) => node.scrollWidth - node.clientWidth);
-            assert.ok(contentOverflow <= 1, `plans renew/package ${viewport.width}: ${contentOverflow}`);
-            await page.getByRole("tab", { name: "คูปอง", exact: true }).click();
-            await page.locator(".renew-card.coupon").waitFor();
-          }
           const contentOverflow = await page.locator(".content").evaluate((node) => node.scrollWidth - node.clientWidth);
           assert.ok(contentOverflow <= 1, `plans ${tab} ${viewport.width}: ${contentOverflow}`);
-          if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-${tab === "ต่ออายุ" ? "renew" : tab.toLowerCase()}-390.png`, fullPage: true });
+          if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-${tab.toLowerCase()}-390.png`, fullPage: true });
         }
-        assert.equal(await page.locator(".plan-card").count(), 1, "One featured 12-month plan");
-        assert.equal(await page.locator(".plan-card .plan-badge").innerText(), "คุ้มสุด");
+        assert.deepEqual(await page.locator(".plans-label").allInnerTexts(), ["TIME · รายครั้ง", "MONTHLY · รายเดือน"]);
+        assert.match(await page.locator(".pkg-row").filter({ hasText: "Fitness (12 เดือน)" }).innerText(), /คุ้มสุด/, "the 12-month plan is a row with its badge");
+        assert.ok(await page.locator(".extra-row").filter({ hasText: "Fitness + Swim" }).count(), "Extra lists the Fitness + Swim bundle");
+        assert.equal(await page.locator(".pkg-row").filter({ hasText: "Swim 1 เดือน" }).count(), 0, "Swim packages stay on the Swim page");
+        await page.locator(".renew-link").click();
+        await page.locator(".renew-card").waitFor();
+        const renewOverflow = await page.locator(".content").evaluate((node) => node.scrollWidth - node.clientWidth);
+        assert.ok(renewOverflow <= 1, `plans renew ${viewport.width}: ${renewOverflow}`);
+        await page.getByRole("tab", { name: "คูปอง", exact: true }).click();
+        await page.locator(".renew-card.coupon").waitFor();
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-renew-390.png`, fullPage: true });
+        await page.locator(".renew-back").click();
       }
       if (screen === "home") {
         assert.ok(await page.locator(".fyg-live-pill").count(), "LIVE badge shows while slots are open");
@@ -359,27 +719,35 @@ try {
       }
       await page.evaluate(() => document.fonts.ready);
       if (screen === "courts") {
-        await page.locator('.booking-calendar [data-status="full"]').waitFor();
-        assert.ok(await page.locator('.booking-calendar [data-status="full"]').isDisabled());
-        await page.locator('.slot-list button:enabled').first().waitFor();
-        assert.ok(await page.locator('.slot-list button').filter({ hasText: "ผ่านเวลาแล้ว" }).isDisabled());
-        await page.locator('.slot-list button:enabled').first().click();
-        await page.locator('.sticky-summary').waitFor();
-        await page.getByRole('button', { name: 'เดือนถัดไป', exact: true }).click();
-        await page.locator('.booking-calendar [data-status="available"]').first().click();
-        assert.equal(await page.locator('.sticky-summary').count(), 0, 'Changing dates must clear the selected court');
-        await page.locator('.slot-list button:enabled').first().waitFor();
-        if ([320, 390, 768, 1440].includes(viewport.width)) await page.screenshot({ path: `${outDir}/calendar-${viewport.width}.png` });
+        // Sport page: price card, court status lights, week strip and the hourly grid with prices.
+        await page.locator('.slot-grid').waitFor();
+        assert.match(await page.locator('.price-card').innerText(), /กลางวัน[\s\S]*200[\s\S]*กลางคืน[\s\S]*300/, "day and night prices");
+        assert.equal(await page.locator('.court-light').count(), 4, "any court plus three courts");
+        assert.match(await page.locator('.court-light.booked').innerText(), /จองแล้ว ถึง 19:00/);
+        assert.match(await page.locator('.court-light.in_use').innerText(), /กำลังใช้งาน ถึง 20:00/);
+        assert.equal(await page.locator('.week-strip button').count(), 7, "Monday – Sunday strip of the coming week");
+        assert.ok(await page.locator('.slot-cell').filter({ hasText: "ผ่านแล้ว" }).isDisabled());
+        assert.match(await page.locator('.slot-cell').filter({ hasText: "18:00" }).innerText(), /300 ฿/, "the price is on the hour button");
+        await page.locator('.court-light').filter({ hasText: "Court B" }).click();
+        assert.match(await page.locator('.slot-cell').filter({ hasText: "17:00" }).innerText(), /ไม่ว่าง · วอลเลย์บอล/, "taken through the shared floor by volleyball");
+        await page.locator('.court-light').first().click();
+        await page.locator('.slot-cell.available').first().click();
+        await page.locator('.booking-bar').waitFor();
+        await page.locator('.week-strip button').nth(1).click();
+        assert.equal(await page.locator('.booking-bar').count(), 0, 'Changing the day must clear the selected time');
+        await page.locator('.slot-cell.available').first().waitFor();
+        if ([320, 390, 768, 1440].includes(viewport.width)) await page.screenshot({ path: `${outDir}/sport-booking-${viewport.width}.png` });
         if (viewport.width === 390) {
-          const date = await page.locator('.booking-calendar [aria-pressed="true"]').getAttribute('data-date');
-          await page.locator('.slot-list button:enabled').first().click();
-          await page.locator('.sticky-summary .primary').click();
-          await page.getByRole('button', { name: /ไปหน้าสรุป/ }).click();
+          const date = bangkokDay(1);
+          await page.locator('.slot-cell').filter({ hasText: "18:00" }).click();
+          await page.locator('.duration-pick button').nth(1).click();
+          assert.match(await page.locator('.booking-bar-head').innerText(), /18:00–20:00[\s\S]*600 ฿/, "two night hours");
           await page.getByRole('button', { name: /ยืนยันและชำระเงิน/ }).click();
-          await page.locator('.booking-calendar').waitFor();
+          await page.locator('.slot-grid').waitFor();
           assert.equal(bookingRequests.at(-1).date, date);
           assert.equal(bookingRequests.at(-1).time, '18:00');
-          assert.equal(await page.locator('.sticky-summary').count(), 0, 'Conflict must discard stale selection');
+          assert.equal(bookingRequests.at(-1).durationHours, 2);
+          assert.equal(bookingRequests.at(-1).courtId, null, "any court: the server assigns the first free one");
         }
       }
       const metrics = await page.evaluate(() => {
@@ -402,7 +770,7 @@ try {
       }
       results.push({ area: "member", screen, viewport, metrics });
     }
-    for (const tab of ["dashboard", "members", "bookings", "staff", "roles", "reports", "trainers", "content", "coupons", "audit", "security", "system", "analysis", "scanner"]) {
+    for (const tab of ["dashboard", "members", "bookings", "rank", "classes", "promotions", "bigscreen", "staff", "roles", "reports", "trainers", "content", "coupons", "audit", "security", "system", "analysis", "scanner"]) {
       await page.goto(`${base}/__responsive__/admin?tab=${tab}`);
       await page.locator(".admin-main").waitFor();
       await page.evaluate(() => document.fonts.ready);
@@ -411,6 +779,27 @@ try {
         return { docWidth: document.documentElement.scrollWidth, docHeight: document.documentElement.scrollHeight, mainOverflow: main.scrollWidth - main.clientWidth };
       });
       assert.ok(metrics.docWidth <= viewport.width + 1 && metrics.docHeight <= viewport.height + 1 && metrics.mainOverflow <= 1, JSON.stringify({ tab, viewport, metrics }));
+      if (tab === "classes") {
+        await page.locator(".admin-class-session").first().waitFor();
+        assert.equal(await page.locator(".admin-class-session").count(), 1, "only times with bookings by default");
+        assert.match(await page.locator(".admin-class-session").innerText(), /18:00–19:00[\s\S]*2\/10[\s\S]*ยังไม่ครบขั้นต่ำ 3[\s\S]*Ann[\s\S]*คูปอง[\s\S]*Ben[\s\S]*แพ็กเกจ/);
+        assert.equal(await page.locator(".admin-timetable").count(), 1, "the weekly timetable members see");
+        if (viewport.width === 1440) await page.screenshot({ path: `${outDir}/admin-classes-1440.png` });
+        if (viewport.width === 1440) {
+          await page.getByRole("button", { name: "ยกเลิกรอบนี้", exact: true }).click();
+          await page.getByLabel("เหตุผล (แจ้งสมาชิก)").waitFor();
+          await page.getByRole("button", { name: "ปิด", exact: true }).last().click();
+          await page.getByRole("button", { name: "แก้ไข", exact: true }).first().click();
+          await page.getByLabel("รับต่อรอบ (คน)").waitFor();
+          await page.getByRole("button", { name: "ยกเลิก", exact: true }).last().click();
+        }
+      }
+      if (tab === "promotions") {
+        await page.locator(".admin-booking-cards article").first().waitFor();
+        assert.match(await page.locator(".admin-panel").first().innerText(), /ส่วนลดแพ็กเกจ 10%[\s\S]*รับสัปดาห์นี้ 12[\s\S]*แพ็กเกจสระว่ายน้ำ[\s\S]*5,000 ฿/);
+        await page.getByText("123456 · สมาชิก PPA ทดสอบชื่อยาวสำหรับหน้าจอแคบ").waitFor();
+        if (viewport.width === 1440) await page.screenshot({ path: `${outDir}/admin-promotions-1440.png` });
+      }
         if (tab === "members") {
         await page.getByRole("button", { name: "ข้อมูล / เครดิต / ประวัติ", exact: true }).first().click();
         await page.locator("h2").nth(1).waitFor();
@@ -668,11 +1057,11 @@ try {
   failAvailability = true;
   await page.goto(`${base}/__responsive__/member?screen=sports`);
   await page.locator('.prototype-list button').first().click();
-  await page.getByText('โหลดปฏิทินไม่สำเร็จ').waitFor();
-  assert.equal(await page.locator('.booking-calendar-grid button:enabled').count(), 0, 'Network failure must not expose bookable dates');
+  await page.getByText('โหลดเวลาว่างไม่สำเร็จ').waitFor();
+  assert.equal(await page.locator('.slot-cell').count(), 0, 'Network failure must not expose bookable times');
   failAvailability = false;
-  await page.locator('.booking-calendar').getByRole('button', { name: 'ลองใหม่' }).click();
-  await page.locator('.booking-calendar [data-status="available"]').first().waitFor();
+  await page.locator('.calendar-error').getByRole('button', { name: 'ลองใหม่' }).click();
+  await page.locator('.slot-cell.available').first().waitFor();
   emptyMember = true;
   await page.goto(`${base}/__responsive__/member?screen=home`);
   await page.locator('.empty').filter({ hasText: 'ยังไม่มีนัดหมายที่กำลังจะมาถึง' }).waitFor();
@@ -685,14 +1074,14 @@ try {
   await page.locator('.line-gate').waitFor();
   assert.equal(await page.locator('.status-member-chip').count(), 0, 'Logout must remove member data from screen');
   emptyMember = false;
+  // The weekly class timetable comes from the class programs: none published, no made-up times.
+  emptyTimetable = true;
   await page.goto(`${base}/__responsive__/member?screen=classschedule`);
-  await page.getByText('ยังไม่มีตารางคลาสเปิดให้จอง').waitFor();
-  assert.equal(await page.locator('.chip-grid button').count(), 0, 'Missing schedules must not generate fake time slots');
-  member.contentItems = [{ id: 99, contentType: 'class_schedule', title: 'Full class fixture', subtitle: '10:00', icon: '', price: 200, metadata: { status: 'full', time: '10:00' } }];
+  await page.getByText('ยังไม่มีตารางคลาสประกาศ').waitFor();
+  assert.equal(await page.locator('.tt-cell').count(), 0, 'Missing timetables must not generate fake class times');
+  emptyTimetable = false;
   await page.reload();
-  await page.locator('.chip-grid button').waitFor();
-  assert.equal(await page.locator('.chip-grid button').count(), 1);
-  assert.ok(await page.locator('.chip-grid button').isDisabled(), 'A fully booked schedule must not fall back to generated availability');
+  await page.locator('.tt-cell').first().waitFor();
   member.contentItems = [];
   await page.goto(`${base}/__responsive__/member?screen=home`);
   await page.locator('.home-carousel').waitFor();
@@ -797,7 +1186,7 @@ try {
   }
   member.pendingPayments = [];
   promptPayMode = "held";
-  const translatedScreens = ["home", "sports", "courts", "datetime", "summary", "payment", "mybooking", "profile", "membership", "wallet", "coupon", "trainer", "trainer-detail", "help", "notifications", "classhub", "classschedule", "livetv", "promotion", "scan", "plans", "mycoupons", "groups", "gymnos"];
+  const translatedScreens = ["home", "sports", "courts", "courts-rank", "payment", "mybooking", "profile", "membership", "wallet", "coupon", "trainer", "trainer-detail", "help", "notifications", "classhub", "classschedule", "livetv", "promotion", "scan", "plans", "mycoupons", "groups", "gymnos", "hyrox", "airfit", "pilates", "mystatus", "buyhistory"];
   for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
     await page.setViewportSize(viewport);
     for (const locale of ["th", "en", "zh"]) {
@@ -806,7 +1195,7 @@ try {
       const htmlLang = locale === "zh" ? "zh-CN" : locale;
       await page.waitForFunction((value) => document.documentElement.lang === value, htmlLang);
       for (const screen of translatedScreens) {
-        const entryScreen = ["courts", "datetime", "summary"].includes(screen) ? "sports" : screen === "payment" ? "wallet" : screen === "trainer-detail" ? "trainer" : ["mybooking", "profile", "notifications", "scan"].includes(screen) ? "home" : screen;
+        const entryScreen = ["courts", "courts-rank"].includes(screen) ? "sports" : screen === "payment" ? "wallet" : screen === "trainer-detail" ? "trainer" : ["mybooking", "profile", "notifications", "scan", "mystatus"].includes(screen) ? "home" : screen === "buyhistory" ? "wallet" : screen;
         await page.goto(`${base}/__responsive__/member?screen=${entryScreen}`);
         await page.locator('.phone > .content').waitFor();
         await page.waitForFunction((value) => document.documentElement.lang === value, htmlLang);
@@ -815,16 +1204,22 @@ try {
         if (screen === "notifications") await page.locator('.club-icon-button').click();
         if (screen === "trainer-detail") await page.locator('.trainer-list-card').first().click();
         if (screen === "payment") await page.locator('.wallet-actions button').click();
-        if (["courts", "datetime", "summary"].includes(screen)) {
+        if (["courts", "courts-rank"].includes(screen)) {
           await page.locator('.prototype-list button').first().click();
-          await page.locator('.booking-calendar [data-status="full"]').waitFor();
-          assert.ok(await page.locator('.booking-calendar [data-status="full"]').isDisabled());
-          if (screen !== "courts") {
-            await page.locator('.slot-list button:enabled').first().click();
-            await page.locator('.sticky-summary .primary').click();
-            if (screen === "summary") await page.locator('.page > .primary').click();
+          await page.locator('.slot-grid').waitFor();
+          if (screen === "courts") {
+            await page.locator('.slot-cell.available').first().click();
+            await page.locator('.booking-bar').waitFor();
+          } else {
+            await page.getByRole("tab", { name: "Buffet Rank", exact: true }).click();
+            await page.locator('.rank-room').first().waitFor();
           }
         }
+        if (screen === "mystatus") await page.locator('.home-bubble.level').click();
+        if (screen === "buyhistory") { await page.locator('.renew-link').first().click(); await page.locator('.history-row').first().waitFor(); }
+        if (["hyrox", "airfit"].includes(screen)) await page.locator('.class-program').first().waitFor();
+        if (screen === "pilates") { await page.locator('.gx').first().click(); await page.locator('.class-program').first().waitFor(); }
+        if (screen === "livetv") await page.locator('.screen-row').first().waitFor();
         const contentText = await page.locator('.content').evaluate((root) => {
           const copy = root.cloneNode(true);
           copy.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove());
@@ -839,16 +1234,16 @@ try {
       }
     }
   }
-  // Switching language mid-booking must preserve the selected court and date.
+  // Switching language mid-booking must preserve the selected day and time.
   await page.goto(`${base}/__responsive__/member?screen=sports`);
   await page.locator('.prototype-list button').first().click();
-  await page.locator('.slot-list button:enabled').first().click();
-  const selectedDay = await page.locator('.booking-calendar [aria-pressed="true"]').getAttribute('data-date');
+  await page.locator('.week-strip button').nth(2).click();
+  await page.locator('.slot-cell.available').first().click();
   for (const locale of ["en", "zh", "th"]) {
     await page.locator('.language-switcher select').selectOption(locale);
-    await page.locator('.sticky-summary').waitFor();
-    assert.equal(await page.locator('.booking-calendar [aria-pressed="true"]').getAttribute('data-date'), selectedDay);
-    assert.equal(await page.locator('.slot-list button.on').count(), 1);
+    await page.locator('.booking-bar').waitFor();
+    assert.equal(await page.locator('.week-strip button').nth(2).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.slot-cell.selected').count(), 1);
   }
   await page.goto(`${base}/__responsive__/admin?tab=scanner`);
   await page.getByLabel("QR URL หรือรหัสจากเครื่องอ่าน").fill("invalid");
@@ -1029,60 +1424,67 @@ try {
   assert.equal(await page.getByRole("heading", { name: "โหลดข้อมูลไม่สำเร็จ" }).count(), 0, "saved data stays on screen when the refresh fails");
   failBootstrap = false;
   await page.evaluate(() => localStorage.removeItem("ppa_member_cache_v1"));
-  // Court times and calendar days show skeletons while availability loads.
+  // Court times say they are loading, and nothing can be chosen before availability is known.
   availabilityDelayMs = 2000;
   await page.goto(`${base}/__responsive__/member?screen=sports`);
   await page.locator(".prototype-list button").first().click();
-  await page.locator(".slot-skeleton").first().waitFor();
-  assert.equal(await page.locator(".slot-list button").count(), 0, "no court can be chosen before its availability is known");
-  assert.ok(await page.locator(".booking-calendar-grid .sk-day").count() >= 28, "calendar days show skeletons while the month loads");
+  await page.locator(".member-loading-note").filter({ hasText: "กำลังโหลดเวลาว่าง" }).waitFor();
+  assert.equal(await page.locator(".slot-cell").count(), 0, "no court time can be chosen before its availability is known");
   await page.screenshot({ path: `${outDir}/booking-loading-390.png` });
   availabilityDelayMs = 0;
-  await page.locator(".slot-list button:enabled").first().waitFor();
-  assert.equal(await page.locator(".slot-skeleton").count(), 0);
+  await page.locator(".slot-cell.available").first().waitFor();
+  assert.equal(await page.locator(".member-loading-note").filter({ hasText: "กำลังโหลดเวลาว่าง" }).count(), 0);
   // Payment: the amount first, each method named, nothing charged before the member confirms.
   const contentBeforePayment = member.contentItems;
   member.contentItems = [...packageCatalog, ...launchContent];
   await page.goto(`${base}/__responsive__/member?screen=plans`);
-  await page.locator(".plan-card-cta").first().click();
+  await page.locator(".pkg-row").filter({ hasText: "Fitness (12 เดือน)" }).click();
+  // แก้ 6: the credit (2,000 ฿) cannot pay 19,200 ฿, so the price opens "สแกนชำระเงิน" at once.
+  await page.locator(".pay-scan").waitFor();
+  assert.equal(await page.locator(".pay-page").count(), 0, "no method screen");
+  assert.deepEqual(memberPayments.at(-1), { contentId: 201, method: "promptpay", requestId: memberPayments.at(-1).requestId, path: "/api/payments", paymentNo: memberPayments.at(-1).paymentNo, amount: 19200, itemName: "Fitness (12 เดือน)" });
+  assert.match(await page.locator(".pay-scan").innerText(), /ยอดชำระ[\s\S]*19,200 ฿[\s\S]*Fitness \(12 เดือน\)[\s\S]*PromptPay[\s\S]*PPA Power Play Sport Club[\s\S]*QR หมดอายุใน 1[45]:\d\d/);
+  assert.equal(await page.locator(".pay-qr-save").filter({ hasText: "บันทึกรูป QR" }).count(), 1, "the QR can be saved");
+  await page.screenshot({ path: `${outDir}/payment-qr-390.png` });
+  // A price the credit covers: the member chooses how to pay, credit first.
+  await page.goto(`${base}/__responsive__/member?screen=plans`);
+  await page.locator(".pkg-row").filter({ hasText: "1 สัปดาห์" }).first().click();
   await page.locator(".pay-page").waitFor();
   const walletOption = page.locator(".pay-option").filter({ hasText: "จ่ายด้วยเครดิตในแอป" });
-  assert.equal(await walletOption.isDisabled(), true, "credit below the price cannot be chosen");
-  assert.match(await walletOption.innerText(), /เครดิตไม่พอ คงเหลือ 2,000 ฿/, "it says why");
-  assert.equal(await page.locator(".pay-option.recommended").filter({ hasText: "โอนผ่านพร้อมเพย์" }).count(), 1, "the method that can pay is highlighted");
-  assert.match(await page.locator(".pay-total").innerText(), /19,200 ฿/);
+  assert.equal(await walletOption.isDisabled(), false);
+  assert.match(await walletOption.innerText(), /คงเหลือ 2,000 ฿/);
+  assert.equal(await page.locator(".pay-option.recommended").filter({ hasText: "จ่ายด้วยเครดิตในแอป" }).count(), 1, "the method that can pay now is highlighted");
+  assert.match(await page.locator(".pay-total").innerText(), /1,000 ฿/);
   await page.screenshot({ path: `${outDir}/payment-390.png` });
   await page.locator(".pay-option").filter({ hasText: "โอนผ่านพร้อมเพย์" }).click();
   const payConfirm = page.getByRole("dialog", { name: "ยืนยันการชำระเงิน" });
   await payConfirm.waitFor();
-  assert.match(await payConfirm.innerText(), /Fitness \(12 เดือน\)[\s\S]*19,200 ฿[\s\S]*พร้อมเพย์/, "what, how much and how");
+  assert.match(await payConfirm.innerText(), /Fitness 1 สัปดาห์[\s\S]*1,000 ฿[\s\S]*พร้อมเพย์/, "what, how much and how");
   await page.screenshot({ path: `${outDir}/payment-confirm-390.png` });
   await payConfirm.getByRole("button", { name: "ยกเลิก", exact: true }).click();
   await payConfirm.waitFor({ state: "detached" });
   assert.equal(await page.locator(".pay-page").count(), 1, "cancel keeps the member on the payment screen");
+  // A top-up is paid by PromptPay only: straight to its QR.
+  const topupsBefore = topupRequests.length;
   await page.goto(`${base}/__responsive__/member?screen=wallet`);
   await page.locator(".wallet-actions button").click();
-  await page.locator(".pay-option").filter({ hasText: "โอนผ่านพร้อมเพย์" }).click();
-  await page.getByRole("dialog", { name: "ยืนยันการชำระเงิน" }).getByRole("button", { name: "สร้าง QR ชำระเงิน", exact: true }).click();
   await page.locator(".pay-qr-image").waitFor();
-  assert.equal(topupRequests.length, 1, "one request after one confirmation");
-  // Booking summary: the total and the confirm button stay on screen.
+  assert.equal(topupRequests.length, topupsBefore + 1, "one request for one tap");
+  // Booking bar: the chosen time, the total and the confirm button stay on screen above the tab bar.
   await page.goto(`${base}/__responsive__/member?screen=sports`);
   await page.locator(".prototype-list button").first().click();
-  await page.locator(".slot-list button:enabled").first().click();
-  await page.locator(".sticky-summary .primary").click();
-  await page.getByRole("button", { name: /ไปหน้าสรุป/ }).click();
+  await page.locator(".slot-cell.available").last().click();
   const confirmBooking = page.getByRole("button", { name: /ยืนยันและชำระเงิน/ });
   await confirmBooking.waitFor();
   const confirmBox = await confirmBooking.boundingBox();
   assert.ok(confirmBox && confirmBox.y + confirmBox.height <= viewports[1].height - 60, "the booking confirmation is on screen without scrolling");
-  assert.match(await page.locator(".summary-total").innerText(), /\d+ ฿/);
+  assert.match(await page.locator(".booking-bar-head b").innerText(), /\d+ ฿/);
   await page.screenshot({ path: `${outDir}/booking-summary-390.png` });
   // The confirmation in English and Chinese: nothing left in Thai.
   for (const [locale, title, cancel] of [["en", "Confirm payment", "Cancel"], ["zh", "确认付款", "取消"]]) {
     await page.locator(".language-switcher select").selectOption(locale);
-    await page.goto(`${base}/__responsive__/member?screen=wallet`);
-    await page.locator(".wallet-actions button").click();
+    await page.goto(`${base}/__responsive__/member?screen=plans`);
+    await page.locator(".pkg-row").first().click();
     await page.locator(".pay-option").last().click();
     const translated = page.getByRole("dialog", { name: title });
     await translated.waitFor();

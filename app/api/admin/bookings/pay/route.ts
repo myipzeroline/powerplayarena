@@ -4,6 +4,7 @@ import { counterPaymentSchema } from "@/lib/counter-booking";
 import { createPublicId, pool } from "@/lib/db";
 import { notifyMember, pushAfterResponse, pushText } from "@/lib/notify";
 import { parseJsonBody, secureResponse, validationErrorResponse } from "@/lib/security";
+import { afterBookingPaid } from "@/lib/booking-paid";
 
 type BookingRow = { id: number; bookingNo: string; userId: number; status: string; amount: number; title: string; guestName: string | null; guestPhone: string | null; held: number };
 const json = (body: unknown, status = 200) => secureResponse(NextResponse.json(body, { status }));
@@ -50,6 +51,8 @@ export async function POST(request: NextRequest) {
       [paymentNo, booking.userId, booking.id, input.method, amount, createPublicId("REF"), input.requestId, JSON.stringify({ itemName: booking.title, itemType: "booking", channel: "counter", soldBy: admin.id, ...guest })],
     );
     await conn.execute("UPDATE bookings SET status = 'paid' WHERE id = ?", [booking.id]);
+    // A HYROX Series grants its credits; a group owner's court booking tells the group.
+    const paidNotices = await afterBookingPaid(conn, booking.id);
     const body = `${booking.title} · ${amount.toLocaleString("th-TH")} ฿ · ${paymentNo}`;
     if (!booking.guestName) await notifyMember(conn, booking.userId, "ชำระเงินสำเร็จ", body);
     await conn.execute(
@@ -58,6 +61,7 @@ export async function POST(request: NextRequest) {
     );
     await conn.commit();
     if (!booking.guestName) pushAfterResponse(booking.userId, pushText("ชำระเงินสำเร็จ", body));
+    for (const notice of paidNotices) pushAfterResponse(notice.userId, pushText(notice.title, notice.body));
     return json({ paymentNo });
   } catch (error) {
     await conn.rollback().catch(() => {});

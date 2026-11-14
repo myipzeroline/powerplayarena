@@ -9,6 +9,9 @@ export type Sport = {
   requiresBooking: number | boolean;
   baseRate: number;
 };
+// Member level from money spent in 12 months (lib/member-tier.ts) and the Buffet Rank rating per sport.
+export type MemberTierView = { name: string; min: number; benefits: string[]; spend: number; next: { name: string; min: number; remaining: number } | null; progress: number; tiers: { name: string; min: number; benefits: string[] }[] };
+export type SkillRating = { sportId: number; slug: string; name: string; icon: string; rating: number; games: number; wins: number; losses: number; tier: string };
 export type Booking = {
   booking_no?: string;
   bookingNo?: string;
@@ -112,6 +115,11 @@ export type Bootstrap = {
   visits: Visit[];
   // False when PROMPTPAY_ID is not configured: pending payments are then settled at the counter.
   promptPayEnabled?: boolean;
+  memberTier?: MemberTierView;
+  skillRatings?: SkillRating[];
+  skillTiers?: { name: string; min: number }[];
+  // Promotion: the weekly discount this member claimed (lib/promotions.ts), shown on prices.
+  weeklyDiscount?: { slug: string; title: string; percent: number; scope: string[]; until: string } | null;
 };
 // Recorded when staff scan the member's QR (admin QR verify).
 export type Visit = { id: number; purpose: string; title: string | null; createdAt: string };

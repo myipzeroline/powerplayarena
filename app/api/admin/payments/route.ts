@@ -8,6 +8,7 @@ import { notifyMember, pushAfterResponse, pushText } from "@/lib/notify";
 import { pool } from "@/lib/db";
 import { parseJsonBody, secureResponse, validationErrorResponse } from "@/lib/security";
 import { adminPaymentListSql } from "@/lib/admin-payment-list";
+import { afterBookingPaid, type PaidNotice } from "@/lib/booking-paid";
 
 const schema = z.object({
   paymentNo: z.string().min(4).max(40),
@@ -102,9 +103,12 @@ export async function PUT(req: NextRequest) {
       if (payment.slipPath) metadata.refund = { status: "pending" };
       await conn.execute("UPDATE payments SET status = ?, metadata = ? WHERE id = ?", [input.status, JSON.stringify(metadata), payment.id]);
     }
+    let paidNotices: PaidNotice[] = [];
     if (input.status === "paid") {
       if (payment.bookingId) {
-        await conn.execute("UPDATE bookings SET status = 'paid' WHERE id = ? AND status IN ('hold','pending_payment')", [payment.bookingId]);
+        const [updated] = await conn.execute("UPDATE bookings SET status = 'paid' WHERE id = ? AND status IN ('hold','pending_payment')", [payment.bookingId]);
+        // A HYROX Series grants its credits; a group owner's court booking tells the group.
+        if (Number((updated as { affectedRows?: number }).affectedRows) === 1) paidNotices = await afterBookingPaid(conn, payment.bookingId);
       } else {
         await grantFromPayment(conn, payment);
       }
@@ -123,6 +127,7 @@ export async function PUT(req: NextRequest) {
     const payments = await listPayments(conn);
     await conn.commit();
     pushAfterResponse(payment.userId, pushText(notice.title, notice.body));
+    for (const paid of paidNotices) pushAfterResponse(paid.userId, pushText(paid.title, paid.body));
     return secureResponse(NextResponse.json({ payments }));
   } catch (error) {
     await conn?.rollback().catch(() => {});

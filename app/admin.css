@@ -4776,3 +4776,268 @@ dialog.admin-modal-backdrop::backdrop {
     border-top: 1px solid var(--admin-line);
   }
 }
+
+/* ---------- Buffet Rank, Big Screen and sport prices (PPA app analysis items 1-3) ---------- */
+.admin-console .admin-subhead {
+  margin: 16px 16px 8px;
+  color: var(--admin-heading);
+  font-size: var(--admin-text-md);
+  font-weight: 600;
+}
+
+.admin-console .admin-booking-cards > article.selected {
+  outline: 2px solid var(--admin-accent);
+  outline-offset: -2px;
+}
+
+.admin-console .admin-rank-session > p {
+  padding-inline: 16px;
+}
+
+.admin-console .admin-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px 16px;
+}
+
+.admin-console .admin-rank-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 16px 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-console .admin-rank-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  background: var(--admin-surface-2);
+  padding: 8px 12px;
+  color: var(--admin-text);
+  font-size: var(--admin-text-sm);
+}
+
+.admin-console .admin-rank-list li small {
+  grid-column: 1;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-xs);
+}
+
+.admin-console .admin-rank-list li em {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: var(--admin-text-xs);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.admin-console .admin-rank-list li em.good {
+  color: var(--admin-good-ink);
+}
+
+.admin-console .admin-rank-list li em.warn {
+  color: var(--admin-warn-ink);
+}
+
+.admin-console .admin-rank-grid p,
+.admin-console .admin-rank-court + p {
+  margin: 0 16px 8px;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+
+.admin-console .admin-rank-court {
+  margin: 8px 16px;
+  border: 1px solid var(--admin-accent);
+  border-radius: var(--admin-radius-lg);
+  background: var(--admin-accent-soft);
+}
+
+.admin-console .admin-rank-court .admin-subhead {
+  margin: 12px;
+}
+
+.admin-console .admin-rank-court input {
+  width: 4.5rem;
+}
+
+.admin-console .admin-rank-actions {
+  flex-wrap: wrap;
+  align-items: end;
+  margin: 8px 16px 16px;
+}
+
+.admin-console .admin-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  padding: 8px 12px;
+}
+
+.admin-console .admin-weekdays legend {
+  padding: 0 4px;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-xs);
+}
+
+.admin-console .admin-weekdays label,
+.admin-console .admin-check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-console .admin-rates-table input,
+.admin-console .admin-rates-table select {
+  width: 100%;
+  min-width: 5.5rem;
+}
+
+.admin-console .admin-form label small {
+  color: var(--admin-muted);
+  font-size: var(--admin-text-xs);
+  font-weight: 400;
+}
+
+/* Counter calendar: an hour taken on a court sharing this court's floor (indoor basketball and volleyball). */
+.admin-console .cal-shared {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-width: 0;
+  margin: 4px 3px;
+  overflow: hidden;
+  border: 1px dashed var(--admin-line-strong);
+  border-radius: var(--admin-radius-sm);
+  background: var(--admin-surface-2);
+  padding: 3px 6px;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-xs);
+  line-height: 1.35;
+}
+
+.admin-console .cal-shared :is(b, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Classes (แก้ 8-11) and Promotion (แก้ 12) */
+.admin-console .admin-class-sessions {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.admin-console .admin-class-session {
+  border: 1px solid var(--admin-line, #e2e5ec);
+  border-radius: 12px;
+  background: var(--admin-card, #fff);
+  padding: 12px 14px;
+}
+
+.admin-console .admin-class-session header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.admin-console .admin-class-session header > div {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 2px;
+}
+
+.admin-console .admin-class-session header span:not(.admin-badge) {
+  color: var(--admin-muted, #6b7280);
+  font-size: 12.5px;
+}
+
+.admin-console .admin-class-session ul {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-console .admin-class-session li {
+  display: grid;
+  gap: 1px;
+  border-top: 1px dashed var(--admin-line, #e2e5ec);
+  padding-top: 6px;
+  font-size: 13px;
+}
+
+.admin-console .admin-class-session li small {
+  color: var(--admin-muted, #6b7280);
+  font-size: 11.5px;
+}
+
+.admin-console .admin-class-session li.muted {
+  opacity: 0.55;
+}
+
+.admin-console .admin-timetable {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.admin-console .admin-timetable th {
+  border-bottom: 1px solid var(--admin-line, #e2e5ec);
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+.admin-console .admin-timetable td {
+  vertical-align: top;
+  padding: 6px 3px;
+}
+
+.admin-console .admin-timetable-cell {
+  display: grid;
+  gap: 1px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  background: rgb(255 106 0 / 10%);
+  padding: 5px 6px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.admin-console .admin-rows {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--admin-line, #e2e5ec);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.admin-console .admin-row-inputs {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(90px, 0.8fr) minmax(120px, 1.4fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.admin-console .admin-inline-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .admin-console .admin-row-inputs {
+    grid-template-columns: 1fr 1fr;
+  }
+}

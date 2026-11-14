@@ -5,15 +5,24 @@ import type { Bootstrap, ContentItem, Coupon, Membership } from "@/components/me
 import { bangkokToday } from "@/lib/court-availability";
 import { localeTag, t } from "@/lib/i18n";
 import { addCalendarDays, addMonthsClamped, groupPackages, parseMeta, pauseDayChoices, pausesAllowedFor, perUnit, validityLabel, wallClockTime, type PackageGroup } from "@/lib/package-presentation";
+import { discounted, type ActiveDiscount } from "@/lib/promotions";
 
-export type PlanTab = "monthly" | "time" | "coupon" | "renew";
+// "monthly" and "time" are kept for links made before the Package tab joined them (rich menu, banners).
+export type PlanTab = "package" | "coupon" | "renew" | "monthly" | "time";
 export type RenewTab = "package" | "coupon";
+// แก้ 6-7: the same page sells Fitness and Swim (catalog metadata.page, Fitness by default).
+export type PlanPage = "fitness" | "swim";
 type PlansData = Pick<Bootstrap, "coupons" | "expiredCoupons" | "memberships" | "membershipPauses" | "pendingPayments">;
 
 
 const PAUSE_LEAD_DAYS = 30;
 
-const planTabs: [PlanTab, string][] = [["monthly", "plans.tab.monthly"], ["time", "plans.tab.time"], ["coupon", "plans.tab.coupon"], ["renew", "plans.tab.renew"]];
+// รายการที่ 4: one page, two tabs: Package (TIME · per visit and MONTHLY sections) and Coupon.
+const planTabs: ["package" | "coupon", string][] = [["package", "plans.tab.package"], ["coupon", "plans.tab.coupon"]];
+
+export function planTabOf(tab: PlanTab): "package" | "coupon" | "renew" {
+  return tab === "monthly" || tab === "time" ? "package" : tab;
+}
 
 export function formatDate(value: string | null | undefined, withTime = false) {
   const time = wallClockTime(value);
@@ -38,7 +47,27 @@ function numberMeta(item: { metadata?: unknown }, key: string) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-type ExtraRow = { key: string | number; label: string; sub?: string; price: number; onClick: () => void };
+type ExtraRow = { key: string | number; label: string; sub?: string; price: number; original?: number; onClick: () => void };
+
+export function pageOf(item: { metadata?: unknown }) {
+  const page = parseMeta(item.metadata).page;
+  return typeof page === "string" && page ? page : "fitness";
+}
+
+// A price with the week's discount taken off (the original struck through), as checkout will charge.
+export function PriceTag({ price, original, className }: { price: number; original?: number; className?: string }) {
+  return (
+    <strong className={className}>
+      {money(price)} ฿
+      {original && original > price ? <s>{money(original)} ฿</s> : null}
+    </strong>
+  );
+}
+
+function priceFor(price: number | string | undefined, page: string, discount?: ActiveDiscount | null) {
+  const value = Number(price || 0);
+  return discount && discount.scope.includes(page) ? { price: discounted(value, discount.percent), original: value } : { price: value, original: undefined };
+}
 
 // "Extra" variants (Fitness + Swim / Fitness + Hyrox) collapse under their base option.
 function ExtraPanel({ label, rows, standalone = false }: { label: string; rows: ExtraRow[]; standalone?: boolean }) {
@@ -53,7 +82,7 @@ function ExtraPanel({ label, rows, standalone = false }: { label: string; rows: 
         {rows.map((row) => (
           <button type="button" className="extra-row" key={row.key} onClick={row.onClick}>
             <span>{row.label}{row.sub ? <small>{row.sub}</small> : null}</span>
-            <strong>{money(row.price)} ฿</strong>
+            <PriceTag price={row.price} original={row.original} />
           </button>
         ))}
       </div>
@@ -61,63 +90,44 @@ function ExtraPanel({ label, rows, standalone = false }: { label: string; rows: 
   );
 }
 
-function FeaturedPlan({ group, onSelect }: { group: PackageGroup<ContentItem>; onSelect: (item: ContentItem) => void }) {
-  const base = group.base;
-  const meta = parseMeta(base.metadata);
-  const months = numberMeta(base, "months");
-  const perks = Array.isArray(meta.perks) ? meta.perks.filter((perk): perk is string => typeof perk === "string") : [];
-  return (
-    <div className="pkg-block featured">
-      <article className="plan-card">
-        <div className="plan-card-head">
-          <strong>{t(labelOf(base))}</strong>
-          {typeof meta.badge === "string" ? <span className="plan-badge">{t(meta.badge)}</span> : null}
-        </div>
-        <div className="plan-card-price">
-          {money(base.price)} ฿ {months > 1 ? <small>{t("(เฉลี่ย {{value0}} ฿ / เดือน)", { value0: money(perUnit(base.price, months)) })}</small> : null}
-        </div>
-        {perks.length ? <ul>{perks.map((perk) => <li key={perk}>{t(perk)}</li>)}</ul> : null}
-        <button type="button" className="plan-card-cta" onClick={() => onSelect(base)}>{t(base.actionLabel || "เลือกแพ็กเกจนี้")}</button>
-      </article>
-      {group.extras.length ? (
-        <ExtraPanel standalone label={months ? t("Extra · {{value0}} เดือน", { value0: months }) : "Extra"} rows={group.extras.map((extra) => extraRow("monthly", base, extra, onSelect))} />
-      ) : null}
-    </div>
-  );
-}
-
-function extraRow(kind: "monthly" | "time", base: ContentItem, extra: ContentItem, onSelect: (item: ContentItem) => void): ExtraRow {
+// "Fitness + Swim 2,000 + 700 ฿": the bundle of the same package and what it adds to the base price
+// (coupons show how long they last instead).
+function extraRow(base: { price?: number | string }, extra: ContentItem | Coupon, onClick: () => void, page: string, discount?: ActiveDiscount | null, validity?: string): ExtraRow {
   const difference = Number(extra.price) - Number(base.price);
-  const sub = kind === "monthly" && difference > 0 ? `${money(base.price)} + ${money(difference)} ฿` : undefined;
-  return { key: extra.id, label: t(labelOf(extra)), sub, price: Number(extra.price), onClick: () => onSelect(extra) };
+  const priced = priceFor(extra.price, page, discount);
+  return { key: extra.id, label: t(labelOf(extra)), sub: validity || (difference > 0 ? `${money(base.price)} + ${money(difference)} ฿` : undefined), price: priced.price, original: priced.original, onClick };
 }
 
 function packageSubtitle(item: ContentItem, kind: "monthly" | "time") {
-  if (item.subtitle) return t(item.subtitle);
+  const meta = parseMeta(item.metadata);
   const months = numberMeta(item, "months");
   const days = numberMeta(item, "days");
-  if (kind === "monthly" && months > 1) return t("เฉลี่ย {{value0}} ฿/เดือน", { value0: money(perUnit(item.price, months)) });
-  if (kind === "time" && days > 1) return t("เฉลี่ย {{value0}} ฿/ครั้ง", { value0: money(perUnit(item.price, days)) });
-  return "";
+  const parts = [item.subtitle ? t(item.subtitle) : ""];
+  if (!item.subtitle && kind === "monthly" && months > 1) parts.push(t("เฉลี่ย {{value0}} ฿/เดือน", { value0: money(perUnit(item.price, months)) }));
+  if (!item.subtitle && kind === "time" && days > 1) parts.push(t("เฉลี่ย {{value0}} ฿/ครั้ง", { value0: money(perUnit(item.price, days)) }));
+  if (typeof meta.badge === "string" && meta.badge.trim()) parts.push(t(meta.badge));
+  return parts.filter(Boolean).join(" · ");
 }
 
-function PackageBlock({ group, kind, onSelect }: { group: PackageGroup<ContentItem>; kind: "monthly" | "time"; onSelect: (item: ContentItem) => void }) {
+function PackageBlock({ group, kind, page, discount, onSelect }: { group: PackageGroup<ContentItem>; kind: "monthly" | "time"; page: string; discount?: ActiveDiscount | null; onSelect: (item: ContentItem) => void }) {
   const base = group.base;
   const sub = packageSubtitle(base, kind);
+  const priced = priceFor(base.price, page, discount);
   return (
     <div className="pkg-block">
       <button type="button" className={group.extras.length ? "pkg-row has-extra" : "pkg-row"} onClick={() => onSelect(base)}>
         <span><b>{t(labelOf(base))}</b>{sub ? <small>{sub}</small> : null}</span>
-        <strong>{money(base.price)} ฿</strong>
+        <PriceTag price={priced.price} original={priced.original} />
       </button>
-      {group.extras.length ? <ExtraPanel label="Extra" rows={group.extras.map((extra) => extraRow(kind, base, extra, onSelect))} /> : null}
+      {group.extras.length ? <ExtraPanel label="Extra" rows={group.extras.map((extra) => extraRow(base, extra, () => onSelect(extra), page, discount))} /> : null}
     </div>
   );
 }
 
-// Fitness coupon packs (coupons with metadata.tab = "coupon"), grouped with their Extra variants.
-export function CouponPacks({ coupons, onBuy }: { coupons: Coupon[]; onBuy: (coupon: Coupon) => void }) {
-  const groups = groupPackages(coupons.filter((coupon) => parseMeta(coupon.metadata).tab === "coupon"));
+// Coupon packs of a page (coupons with metadata.tab = "coupon"): "10 ใบ · ใช้งานได้ 2 เดือน · เฉลี่ย 160
+// ฿/วัน", each with its Extra bundles. Tapping the price goes straight to payment.
+export function CouponPacks({ coupons, onBuy, page = "fitness", discount }: { coupons: Coupon[]; onBuy: (coupon: Coupon) => void; page?: string; discount?: ActiveDiscount | null }) {
+  const groups = groupPackages(coupons.filter((coupon) => parseMeta(coupon.metadata).tab === "coupon" && pageOf(coupon) === page));
   if (!groups.length) return <Empty text={t("ยังไม่มีคูปองเปิดจำหน่าย")} />;
   return (
     <div className="coupon-packs">
@@ -125,25 +135,19 @@ export function CouponPacks({ coupons, onBuy }: { coupons: Coupon[]; onBuy: (cou
         const base = group.base;
         const meta = parseMeta(base.metadata);
         const uses = Number(base.totalUses || 0);
+        const priced = priceFor(base.price, page, discount);
         return (
           <div className="pkg-block" key={group.key}>
-            <div className={group.extras.length ? "coupon-pack has-extra" : "coupon-pack"}>
-              {typeof meta.badge === "string" ? <span className="badge-best">{t(meta.badge)}</span> : null}
-              <span className="cp-count"><b>{uses}</b><small>{t("ใบ")}</small></span>
-              <span className="cp-info">
-                <b>{t("{{value0}} ใบ / {{value1}}", { value0: uses, value1: validityText(base.validityDays) })}</b>
-                <small>{t("{{value0}} ฿ · เฉลี่ย {{value1}} ฿/วัน", { value0: money(base.price), value1: money(perUnit(Number(base.price || 0), uses)) })}</small>
+            <button type="button" className={group.extras.length ? "pkg-row coupon-row has-extra" : "pkg-row coupon-row"} aria-label={t("ซื้อ {{value0}}", { value0: t(base.name) })} onClick={() => onBuy(base)}>
+              {typeof meta.badge === "string" ? <em className="badge-best">{t(meta.badge)}</em> : null}
+              <span>
+                <b>{t("{{value0}} ใบ", { value0: uses })}</b>
+                <small>{t("ใช้งานได้ {{value0}}", { value0: validityText(base.validityDays) })} · {t("เฉลี่ย {{value0}} ฿/วัน", { value0: money(perUnit(priced.price, uses)) })}</small>
               </span>
-              <button type="button" className="cp-add" aria-label={t("ซื้อ {{value0}}", { value0: t(base.name) })} onClick={() => onBuy(base)}>+</button>
-            </div>
+              <PriceTag price={priced.price} original={priced.original} />
+            </button>
             {group.extras.length ? (
-              <ExtraPanel label="Extra" rows={group.extras.map((extra) => ({
-                key: extra.id,
-                label: t(labelOf(extra)),
-                sub: t("ใช้งานได้ {{value0}}", { value0: validityText(extra.validityDays) }),
-                price: Number(extra.price || 0),
-                onClick: () => onBuy(extra),
-              }))} />
+              <ExtraPanel label="Extra" rows={group.extras.map((extra) => extraRow(base, extra, () => onBuy(extra), page, discount, t("ใช้งานได้ {{value0}}", { value0: validityText(extra.validityDays) })))} />
             ) : null}
           </div>
         );
@@ -152,14 +156,14 @@ export function CouponPacks({ coupons, onBuy }: { coupons: Coupon[]; onBuy: (cou
   );
 }
 
-function CouponTab({ couponStore, onBuyCoupon }: { couponStore: Coupon[]; onBuyCoupon: (coupon: Coupon) => void }) {
+function CouponTab({ couponStore, onBuyCoupon, page, discount }: { couponStore: Coupon[]; onBuyCoupon: (coupon: Coupon) => void; page: PlanPage; discount?: ActiveDiscount | null }) {
   const [infoOpen, setInfoOpen] = useState(false);
   const infoId = useId();
   return (
     <>
-      <h2 className="plans-subtitle">{t("คูปอง (Fitness)")}</h2>
+      <h2 className="plans-subtitle">{page === "swim" ? t("คูปอง (Swim)") : t("คูปอง (Fitness)")}</h2>
       <div className="share-note">{t("🤝 คูปอง 1 ใบ สามารถแชร์ให้เพื่อนได้ 1 คน")}</div>
-      <CouponPacks coupons={couponStore} onBuy={onBuyCoupon} />
+      <CouponPacks coupons={couponStore} onBuy={onBuyCoupon} page={page} discount={discount} />
       <button type="button" className="ghost plans-info-btn" aria-expanded={infoOpen} aria-controls={infoId} onClick={() => setInfoOpen((value) => !value)}>{t("ข้อมูลการใช้งาน")}</button>
       <ul className="plans-info" id={infoId} hidden={!infoOpen}>
         <li>{t("คูปอง 1 ใบ ใช้เข้าใช้บริการได้ 1 ครั้ง")}</li>
@@ -275,6 +279,10 @@ function RenewTabPanel(props: Props) {
 
 type Props = {
   tab: PlanTab;
+  title?: string;
+  page?: PlanPage;
+  // The weekly discount the member claimed (Promotion): prices show it, checkout charges it.
+  discount?: ActiveDiscount | null;
   onTab: (tab: PlanTab) => void;
   contentItems: ContentItem[];
   couponStore: Coupon[];
@@ -290,36 +298,57 @@ type Props = {
   renewFocus?: { sub: RenewTab; couponId?: number };
 };
 
-// แก้ 2: "แพ็กเกจของฉัน" → package page with Monthly · Time · Coupon · ต่ออายุ tabs.
+// แก้ 6 (Fitness) and แก้ 7 (Swim): Package and Coupon tabs. Package lists TIME (per visit / week) and
+// MONTHLY plans; every package has its own "Extra" with the bundles (Fitness + Swim / Fitness + Hyrox, or
+// Swim + Fitness / Swim + Hyrox). Tapping a price opens the QR payment. Pausing a package and renewing
+// coupons stay one tap away below the lists.
 export function PackagePlansScreen(props: Props) {
+  const tab = planTabOf(props.tab);
+  const page = props.page || "fitness";
+  const discount = props.discount && props.discount.scope.includes(page) ? props.discount : null;
   const byTab = (contentType: string, tab: string) => props.contentItems.filter((item) => {
-    if (item.contentType !== contentType) return false;
+    if (item.contentType !== contentType || pageOf(item) !== page) return false;
     const itemTab = parseMeta(item.metadata).tab;
     return itemTab === tab || (itemTab === undefined && tab === "monthly");
   });
   const monthly = groupPackages(byTab("membership_plan", "monthly"));
   const time = groupPackages(byTab("time_pass", "time"));
+  const renewLink = (
+    <button type="button" className="renew-link" onClick={() => props.onTab("renew")}>
+      <span aria-hidden="true">⏸️</span><b>{t("พักแพ็กเกจ / ต่ออายุคูปอง")}</b><i aria-hidden="true">›</i>
+    </button>
+  );
   return (
     <div className="page plans-page">
-      <Top title={t("เลือกแพ็กเกจ")} onBack={props.onBack} />
-      <div className="plan-tabs" role="tablist" aria-label={t("ประเภทแพ็กเกจ")}>
-        {planTabs.map(([key, label]) => (
-          <button type="button" role="tab" key={key} aria-selected={props.tab === key} className={props.tab === key ? "on" : ""} onClick={() => props.onTab(key)}>{t(label)}</button>
-        ))}
-      </div>
-      {props.tab === "monthly" ? (
-        monthly.length ? monthly.map((group) => (parseMeta(group.base.metadata).featured
-          ? <FeaturedPlan key={group.key} group={group} onSelect={props.onSelectContent} />
-          : <PackageBlock key={group.key} kind="monthly" group={group} onSelect={props.onSelectContent} />)) : <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />
-      ) : null}
-      {props.tab === "time" ? (
+      <Top title={props.title || (page === "swim" ? t("Swim") : t("Fitness"))} icon={page === "swim" ? "🏊" : "💪"} onBack={props.onBack} />
+      {discount && tab !== "renew" ? <div className="deal-banner" role="note">🏷️ {t("ส่วนลด {{value0}}% ของสัปดาห์นี้ใช้อยู่ · ราคาที่แสดงลดแล้ว ถึง {{value1}}", { value0: discount.percent, value1: formatDate(`${discount.until} 23:59:00`) })}</div> : null}
+      {tab === "renew" ? (
+        <button type="button" className="renew-back" onClick={() => props.onTab("package")}>‹ {t("กลับไปที่แพ็กเกจ")}</button>
+      ) : (
+        <div className="plan-tabs" role="tablist" aria-label={t("ประเภทแพ็กเกจ")}>
+          {planTabs.map(([key, label]) => (
+            <button type="button" role="tab" key={key} aria-selected={tab === key} className={tab === key ? "on" : ""} onClick={() => props.onTab(key)}>{t(label)}</button>
+          ))}
+        </div>
+      )}
+      {tab === "package" ? (
         <>
-          <div className="plans-label">{t("TIME · รายครั้ง (FITNESS)")}</div>
-          {time.length ? time.map((group) => <PackageBlock key={group.key} kind="time" group={group} onSelect={props.onSelectContent} />) : <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />}
+          <div className="plans-label">{t("TIME · รายครั้ง")}</div>
+          {time.length ? time.map((group) => <PackageBlock key={group.key} kind="time" page={page} discount={discount} group={group} onSelect={props.onSelectContent} />) : <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />}
+          <div className="plans-label">{t("MONTHLY · รายเดือน")}</div>
+          {monthly.length ? monthly.map((group) => <PackageBlock key={group.key} kind="monthly" page={page} discount={discount} group={group} onSelect={props.onSelectContent} />) : <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />}
+          <p className="slot-footnote">{page === "swim" ? t("แตะแพ็กเกจเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาแพ็กเกจรวม Fitness หรือ Hyrox") : t("แตะแพ็กเกจเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาแพ็กเกจรวม Swim หรือ Hyrox")}</p>
+          {renewLink}
         </>
       ) : null}
-      {props.tab === "coupon" ? <CouponTab couponStore={props.couponStore} onBuyCoupon={props.onBuyCoupon} /> : null}
-      {props.tab === "renew" ? <RenewTabPanel {...props} /> : null}
+      {tab === "coupon" ? (
+        <>
+          <CouponTab couponStore={props.couponStore} onBuyCoupon={props.onBuyCoupon} page={page} discount={discount} />
+          <p className="slot-footnote">{page === "swim" ? t("แตะคูปองเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาคูปองรวม Fitness หรือ Hyrox") : t("แตะคูปองเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาคูปองรวม Swim หรือ Hyrox")}</p>
+          {renewLink}
+        </>
+      ) : null}
+      {tab === "renew" ? <RenewTabPanel {...props} /> : null}
     </div>
   );
 }

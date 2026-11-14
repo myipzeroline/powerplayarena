@@ -4,7 +4,6 @@ import { Bell, House, Dumbbell, QrCode, CalendarDays, UserRound, ChevronLeft, Ch
 import { safeImageSource } from "@/lib/media";
 import { qrErrorKey } from "@/lib/qr-presentation";
 import { bangkokToday, type AvailabilityStatus } from "@/lib/court-availability";
-import { BookingCalendar } from "@/components/booking-calendar";
 import { AdminDialog } from "@/components/admin-dialog";
 import { clearMemberCache, readMemberCache, writeMemberCache } from "@/lib/member-cache";
 import { upcomingBooking, bookingStatusLabel } from "@/lib/booking-presentation";
@@ -15,21 +14,32 @@ import { ConfirmDialog, type ConfirmRequest } from "@/components/member-confirm"
 import { CouponPacks, PackagePlansScreen, type PlanTab, type RenewTab } from "@/components/member-packages";
 import { MyCouponList } from "@/components/member-coupons";
 import { FindYourGameRow, GroupsScreen, type NewGroup } from "@/components/member-groups";
-import { GymnosHub, ServiceClassScreen, type GymnosTarget } from "@/components/gymnos-hub";
+import { GymnosHub, type GymnosTarget } from "@/components/gymnos-hub";
 import { WalletPanel } from "@/components/member-wallet";
+import { SportScreen, type CourtBookingRequest } from "@/components/member-sport";
+import type { RankJoin } from "@/components/member-rank";
+import { BigScreenBanner, BigScreenScreen } from "@/components/member-bigscreen";
+import { ClassServiceScreen, type ClassReserve, type ClassService, type ClassView } from "@/components/member-classes";
+import { nextDateOn, TimetableScreen, type TimetablePick } from "@/components/member-timetable";
+import { MemberVerifyScreen, PromotionScreen } from "@/components/member-promotion";
+import { trainersFor, type ClassProgram } from "@/lib/class-programs";
+import { discounted } from "@/lib/promotions";
+import { MemberStatusScreen, TransactionHistoryScreen } from "@/components/member-status";
+import { dateLabel } from "@/components/member-schedule";
+import type { ScreenProgram } from "@/lib/screen-programs";
 import { PromptPayScreen } from "@/components/member-promptpay";
 import { RewardsScreen } from "@/components/member-rewards";
 import { VisitsScreen } from "@/components/member-visits";
 import { PrivacyPolicyDialog } from "@/components/member-consent";
 import { needsConsent, privacyPolicy, supportContact, telHref } from "@/lib/site-settings";
 import { keepRequestForRetry } from "@/lib/payment-presentation";
-import { parseMeta } from "@/lib/package-presentation";
+import { parseMeta, wallClockTime } from "@/lib/package-presentation";
 import { richMenuScreens as deepLinkScreens, screenFromSearch } from "@/lib/rich-menu";
 import type { Booking, Bootstrap, ContentItem, Coupon, Group, Screen, Sport, Trainer, TrainerPackage, TrainerScheduleDay } from "@/components/member-types";
 
 import liff from "@line/liff";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
 type Slot = {
   courtId: number;
@@ -42,6 +52,8 @@ type Slot = {
 };
 
 type AppPack = { contentId?: number; key: string; icon: string; name: string; price: number; desc: string; screen?: Screen };
+type PendingItem = { title: string; amount: number; back: Screen; save?: "coupon" | "topup" | "class" | "membership" | "pause" | "renewal"; couponId?: number; contentId?: number; trainerId?: number; trainerPackage?: string; itemType?: string; membershipId?: number; pauseStart?: string; pauseDays?: number; userCouponId?: number };
+type CheckoutTarget = { booking: Booking | null; item: PendingItem | null };
 
 type QrPayload = {
   svg: string;
@@ -67,8 +79,8 @@ const tabs: [Screen, TabIcon, string][] = [
 const richMenuScreens: readonly Screen[] = deepLinkScreens;
 const managedPrototypeScreens: Screen[] = [
   "orprofile", "kuanprofile", "groupcreate", "groupdetail", "groupchat", "groupranking", "kuanvote", "kuanresult", "kuanredeem", "playerprofile", "coinshop", "kuanroster", "kuanpairs",
-  "svcdetail", "pilprivate", "pilgroup", "promo", "tennis", "basketball", "volleyball", "memverify", "classhub", "classschedule", "bookings", "editprofile", "payscan", "pool", "classes",
-  "walletpay", "linkwallet", "linkbank", "buyhistory", "visits", "personal", "mystatus", "notisettings", "qr", "scanqr",
+  "svcdetail", "pilprivate", "pilgroup", "promo", "tennis", "basketball", "volleyball", "classhub", "bookings", "editprofile", "payscan", "pool", "classes",
+  "walletpay", "linkwallet", "linkbank", "visits", "personal", "notisettings", "qr", "scanqr",
 ];
 
 function initialScreenFromUrl(): Screen {
@@ -82,7 +94,7 @@ const serviceShortcuts: { icon: string; title: string; text: string; screen: Scr
   { icon: "🏊", title: "Swim Pack", text: "สระและแพ็กเกจ", screen: "swim" },
   { icon: "🤸", title: "Pilates", text: "Private / Group", screen: "pilates" },
   { icon: "🎁", title: "Promotion", text: "ดีลสมาชิก", screen: "promotion" },
-  { icon: "📺", title: "Live TV", text: "แมตช์สดในคลับ", screen: "livetv" },
+  { icon: "📺", title: "Big Screen Live", text: "ตารางถ่ายทอดสดจอยักษ์", screen: "livetv" },
   { icon: "🎫", title: "Coupon", text: "ซื้อและใช้คูปอง", screen: "coupon" },
   { icon: "🏆", title: "Reward", text: "Coins / Points", screen: "reward" },
   { icon: "👥", title: "Find Your Game", text: "ก๊วนและ Open Run", screen: "groups" },
@@ -110,6 +122,15 @@ function newRequestId() {
 
 function today() {
   return bangkokToday();
+}
+
+// The item on the QR payment: the booking with its day ("🔥 Hyrox Simulation · 08:00–10:30 · 16/11").
+function payItemName(booking: Booking) {
+  // Dates arrive as ISO instants or Bangkok wall-clock text; the day shown is the Bangkok day.
+  const time = wallClockTime(booking.startsAt || booking.starts_at || "");
+  if (!Number.isFinite(time)) return booking.title;
+  const date = new Date(time + 7 * 3_600_000).toISOString().slice(0, 10);
+  return `${booking.title} · ${date.slice(8, 10)}/${date.slice(5, 7)}`.slice(0, 180);
 }
 
 function bookingNo(booking: Booking | null) {
@@ -161,8 +182,8 @@ function MemberApp() {
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [couponStore, setCouponStore] = useState<Coupon[]>([]);
   const [selectedSport, setSelectedSport] = useState<Sport | null>(null);
-  const [date, setDate] = useState(today());
-  const [slots, setSlots] = useState<Slot[]>([]);
+  const [date] = useState(today());
+  const [, setSlots] = useState<Slot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<Slot | null>(null);
   const [selectedTime, setSelectedTime] = useState("18:00");
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
@@ -172,7 +193,7 @@ function MemberApp() {
   const [players, setPlayers] = useState(2);
   const [pendingBooking, setPendingBooking] = useState<Booking | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
-  const [pendingItem, setPendingItem] = useState<{ title: string; amount: number; back: Screen; save?: "coupon" | "topup" | "class" | "membership" | "pause" | "renewal"; couponId?: number; contentId?: number; trainerId?: number; trainerPackage?: string; itemType?: string; membershipId?: number; pauseStart?: string; pauseDays?: number; userCouponId?: number } | null>(null);
+  const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
   const [planTab, setPlanTab] = useState<PlanTab>("monthly");
   const [plansReturn, setPlansReturn] = useState<Screen>("home");
   const [renewFocus, setRenewFocus] = useState<{ sub: RenewTab; couponId?: number } | undefined>(undefined);
@@ -196,11 +217,24 @@ function MemberApp() {
   const [policyOpen, setPolicyOpen] = useState(false);
   const rewardAttempt = useRef<{ contentId: number; requestId: string } | null>(null);
   const [bookingTab, setBookingTab] = useState<"up" | "his">("up");
+  // Big Screen Live program guide (today and tomorrow), read with the member data.
+  const [screenPrograms, setScreenPrograms] = useState<ScreenProgram[]>([]);
+  // Where the payment screen goes back to for a booking made on a sport or class page.
+  const [bookingBack, setBookingBack] = useState<Screen | null>(null);
+  // Bumped after a class booking so the class page reloads its places.
+  const [classRevision, setClassRevision] = useState(0);
+  // What the member chose on each class page (tab, day, instructor, room), kept across the trainer page.
+  const [classViews, setClassViews] = useState<Record<string, ClassView>>({});
+  // A private class waiting for its instructor: the trainer page picks for it, then goes back.
+  const [trainerPick, setTrainerPick] = useState<{ service: ClassService; program: ClassProgram } | null>(null);
+  // Swim page tab (แก้ 7), and the Member package waiting for the member number and OTP (แก้ 12).
+  const [swimTab, setSwimTab] = useState<PlanTab>("package");
+  const [memberBuy, setMemberBuy] = useState<ContentItem | null>(null);
 
   const requireLine = process.env.NEXT_PUBLIC_REQUIRE_LINE === "true" || process.env.NODE_ENV === "production";
   // Startup steps that use the latest state without restarting the effects below.
   const onSignedIn = useEffectEvent((member: string) => showSaved(member));
-  const onLineReady = useEffectEvent(() => Promise.all([refresh(), loadCoupons()]));
+  const onLineReady = useEffectEvent(() => Promise.all([refresh(), loadCoupons(), loadScreenPrograms()]));
 
   useEffect(() => {
     async function bootLine() {
@@ -256,18 +290,23 @@ function MemberApp() {
     return () => window.clearInterval(timer);
   }, [hasData, screen]);
 
+  // The big screen guide changes during the day: refresh it every minute on the home and guide screens.
+  useEffect(() => {
+    if (!hasData || !["home", "livetv"].includes(screen)) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void loadScreenPrograms(); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [hasData, screen]);
+
   const appContent = (data?.contentItems || []).map(localizedContent);
   const contact = supportContact(appContent);
   const policy = privacyPolicy(appContent);
   const consentDue = Boolean(data) && !["splash", "login"].includes(screen) && needsConsent(policy, data?.consent);
   const managedSlides = contentByType(appContent, "home_slide");
   const servicePackages = contentByType(appContent, "service_package");
-  const liveItems = contentByType(appContent, "live_tv");
-  const classScheduleItems = contentByType(appContent, "class_schedule");
 
 
   useEffect(() => {
-    if (!selectedSport?.requiresBooking || !["courts", "datetime", "summary"].includes(screen)) return;
+    if (!selectedSport?.requiresBooking || !["datetime", "summary"].includes(screen)) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ sport: selectedSport.slug, date });
     const refreshSlots = () => api<{ slots: Slot[] }>(`/api/courts/availability?${params.toString()}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
@@ -288,13 +327,7 @@ function MemberApp() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [selectedSport, date, availabilityKey, screen]);
 
-  const slotGroups = useMemo(() => {
-    const map = new Map<string, Slot[]>();
-    slots.forEach((slot) => map.set(slot.time, [...(map.get(slot.time) || []), slot]));
-    return [...map.entries()];
-  }, [slots]);
 
-  const selectedSportSlots = selectedSport?.requiresBooking && !slotsLoading ? slotGroups : [];
   const unreadCount = data?.notifications.filter((item) => item.status === "unread").length ?? 0;
 
   function notice(message: string) {
@@ -355,15 +388,197 @@ function MemberApp() {
     setCouponStore(res.coupons);
   }
 
+  async function loadScreenPrograms() {
+    try {
+      const res = await api<{ programs: ScreenProgram[] }>("/api/screen-programs");
+      setScreenPrograms(res.programs);
+    } catch {
+      // The guide is optional: the banner says there is nothing scheduled.
+    }
+  }
+
+  // Pilates and Airfit are class pages (coupons and a weekly schedule), not courts.
   function pickSport(sport: Sport) {
+    if (sport.slug === "pilates" || sport.slug === "airfit") {
+      go(sport.slug);
+      return;
+    }
     setSelectedSport(sport);
     setSelectedSlot(null);
     go(sport.requiresBooking ? "courts" : "summary");
   }
 
+  // Sport page: the member chose a court (or "any court") and a time on the hourly grid.
+  async function bookCourt(request: CourtBookingRequest) {
+    if (busy || !selectedSport) return;
+    setBusy(true);
+    let booked: Booking | null = null;
+    try {
+      const res = await api<{ booking: Booking }>("/api/bookings", {
+        method: "POST",
+        body: JSON.stringify({ sportSlug: selectedSport.slug, courtId: request.courtId, zone: request.zone, courtKind: request.courtKind, date: request.date, time: request.time, durationHours: request.durationHours, players: 1, title: request.label }),
+      });
+      setBookingBack("courts");
+      booked = res.booking;
+    } catch (error) {
+      if ((error as Error & { status?: number }).status === 409) setAvailabilityRevision((value) => value + 1);
+      notice((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+    // Opened after the booking call has finished, so the payment keeps its own busy state.
+    if (booked) startCheckout({ booking: booked });
+  }
+
+  async function joinRankNow(join: RankJoin) {
+    if (busy) return;
+    setBusy(true);
+    let booked: Booking | null = null;
+    try {
+      const res = await api<{ booking: Booking; existing: boolean }>("/api/rank/join", { method: "POST", body: JSON.stringify({ roomId: join.room.id, startsAt: join.slot.startsAt }) });
+      setAvailabilityRevision((value) => value + 1);
+      if (["paid", "checked_in"].includes(res.booking.status)) {
+        notice("เข้าร่วมรอบนี้แล้ว");
+        await refresh().catch(() => {});
+        return;
+      }
+      setBookingBack("courts");
+      booked = res.booking;
+    } catch (error) {
+      if ((error as Error & { status?: number }).status === 409) setAvailabilityRevision((value) => value + 1);
+      notice((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+    // Opened after the booking call has finished, so the payment keeps its own busy state.
+    if (booked) startCheckout({ booking: booked });
+  }
+
+  // Buffet Rank / Open Run: the place, the price and the refund rule before the place is held.
+  function askJoinRank(join: RankJoin) {
+    if (busy) return;
+    if (join.slot.mine) {
+      void joinRankNow(join);
+      return;
+    }
+    const kind = join.room.kind === "open_run" ? "Open Run" : "Buffet Rank";
+    setConfirmRequest({
+      title: t("เข้าร่วม {{value0}}?", { value0: kind }),
+      details: [
+        [t("ห้อง"), `${join.room.icon} ${t(join.room.title)}`],
+        [t("วันที่"), `${dateLabel(join.slot.date)} · ${join.slot.from}–${join.slot.to}`],
+        [t("ยอดชำระ"), `${money(join.room.price)} ฿`],
+        [t("ที่เหลือ"), `${join.slot.left} / ${join.room.capacity}`],
+      ],
+      note: t("ระบบกันที่ให้ 15 นาทีระหว่างชำระเงิน · ถ้าผู้เล่นไม่ครบ {{value0}} คน ระบบยกเลิกรอบและคืนเงินเข้าเครดิตในแอปอัตโนมัติ", { value0: join.room.minPlayers }),
+      confirmLabel: t("เข้าร่วมและชำระเงิน"),
+      cancelLabel: t("ยกเลิก"),
+      onConfirm: () => void joinRankNow(join),
+    });
+  }
+
+  async function reserveClassNow(input: ClassReserve, back: Screen) {
+    if (busy) return;
+    setBusy(true);
+    let booked: Booking | null = null;
+    try {
+      const res = await api<{ booking: Booking; paid: boolean; coupon?: { name: string; remaining: number }; included?: string }>("/api/classes/reserve", { method: "POST", body: JSON.stringify({ programId: input.program.id, date: input.date, time: input.time, useCoupon: input.useCoupon, ...(input.trainerId ? { trainerId: input.trainerId } : {}), ...(input.resource ? { resource: input.resource } : {}) }) });
+      setClassRevision((value) => value + 1);
+      if (res.paid) {
+        notice(res.coupon ? t("จองคลาสแล้ว · ใช้คูปอง 1 ครั้ง เหลือ {{value0}} ครั้ง", { value0: res.coupon.remaining }) : t("จองคลาสแล้ว · บันทึกลงการจองของฉัน"));
+        await refresh().catch(() => {});
+        return;
+      }
+      setBookingBack(back);
+      booked = res.booking;
+    } catch (error) {
+      notice((error as Error).message);
+      setClassRevision((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+    // Opened after the booking call has finished, so the payment keeps its own busy state.
+    if (booked) startCheckout({ booking: booked });
+  }
+
+  // Class time: what is booked and how it is paid (free, one coupon use, a Simulation credit or money).
+  // The order of each page holds: buy the coupon first, choose the instructor, then the time.
+  function askReserveClass(input: ClassReserve) {
+    if (busy) return;
+    const { program } = input;
+    if (program.kind === "free" && !input.activeMember) {
+      notice("เฉพาะสมาชิกที่มีสถานะ (Active Member) เท่านั้นจึงจะจองได้");
+      return;
+    }
+    if (program.kind === "coupon" && !input.covered && input.couponLeft <= 0) {
+      notice("ต้องซื้อคูปองก่อน แล้วจึงเลือกเวลา");
+      return;
+    }
+    if (program.trainerLink && !input.trainerId) {
+      notice("เลือกผู้สอนก่อนจองเวลา");
+      openTrainerPicker(classScreenOf(program), program);
+      return;
+    }
+    const back = screen;
+    const free = program.kind === "free" || Boolean(input.covered);
+    const payWith = program.kind === "free" ? t("ฟรี (สมาชิก Active Member)") : input.covered ? t("แพ็กเกจ {{value0}}", { value0: t(input.covered) }) : input.useCoupon ? t("ใช้คูปอง 1 ครั้ง (เหลือ {{value0}} ครั้งหลังจอง)", { value0: Math.max(0, input.couponLeft - 1) }) : `${money(program.price)} ฿`;
+    setConfirmRequest({
+      title: program.kind === "series" ? t("เริ่มโปรแกรม {{value0}}?", { value0: t(program.title) }) : t("จอง {{value0}}?", { value0: t(program.title) }),
+      details: [
+        [t("วันที่"), `${dateLabel(input.date)} · ${input.time}–${input.endTime}`],
+        ...(input.trainerName || input.instructor ? [[t("ผู้สอน"), input.trainerName || input.instructor || ""] as [string, string]] : []),
+        ...(input.resource ? [[t(program.resourceLabel || "เลือกห้องหรือเครื่อง").replace(/^เลือก/, ""), t(input.resource)] as [string, string]] : []),
+        [t("ชำระด้วย"), payWith],
+      ],
+      note: free ? t("ยกเลิกได้ก่อนเวลาเรียนอย่างน้อย 30 นาที") : input.useCoupon ? t("ยกเลิกได้ก่อนเวลาเรียนอย่างน้อย 30 นาที คูปองจะคืนให้อัตโนมัติ") : t("ระบบกันที่ให้ 15 นาทีระหว่างชำระเงิน"),
+      confirmLabel: free || input.useCoupon ? t("ยืนยันการจอง") : t("จองและชำระเงิน"),
+      cancelLabel: t("ยกเลิก"),
+      onConfirm: () => void reserveClassNow(input, back),
+    });
+  }
+
   function selectClass(item: AppPack) {
-    setPendingItem({ contentId: item.contentId, title: `${item.icon} ${item.name}`, amount: item.price, back: item.screen || item.key as Screen, save: "class", itemType: contentTypeForPack(item) });
-    go("payment");
+    startCheckout({ item: { contentId: item.contentId, title: `${item.icon} ${item.name}`, amount: item.price, back: item.screen || item.key as Screen, save: "class", itemType: contentTypeForPack(item) } });
+  }
+
+  function classScreenOf(program: Pick<ClassProgram, "service">): ClassService {
+    return program.service === "hyrox" || program.service === "airfit" || program.service === "pilates" ? program.service : "service";
+  }
+
+  function classView(service: ClassService) {
+    return classViews[service] || {};
+  }
+
+  function setClassView(service: ClassService, view: ClassView) {
+    setClassViews((current) => ({ ...current, [service]: view }));
+  }
+
+  // "เลือกผู้สอน — ไปหน้าเทรนเนอร์": the trainer page lists who teaches the class; a tap picks and returns.
+  function openTrainerPicker(service: ClassService, program: ClassProgram) {
+    setTrainerPick({ service, program });
+    setTrainerDetail(false);
+    go("trainer");
+  }
+
+  function pickTrainer(trainer: Trainer) {
+    if (!trainerPick) return;
+    const { service, program } = trainerPick;
+    const view = classView(service);
+    setClassView(service, { ...view, trainers: { ...view.trainers, [program.slug]: trainer.id } });
+    setTrainerPick(null);
+    notice(t("เลือก {{value0}} เป็นผู้สอนแล้ว · เลือกวันและเวลาได้เลย", { value0: trainer.name }));
+    go(service === "service" ? "svcclass" : service);
+  }
+
+  // ตารางคลาส: a class time opens its booking page on the next such day.
+  function openFromTimetable(pick: TimetablePick) {
+    const service: ClassService = pick.row.service === "hyrox" || pick.row.service === "airfit" || pick.row.service === "pilates" ? pick.row.service : "service";
+    const nowWall = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(11, 16);
+    const date = nextDateOn(pick.day, bangkokToday(), nowWall, pick.time);
+    const view = classView(service);
+    const tab = service === "hyrox" || service === "airfit" ? "class" : service === "pilates" ? "group" : view.tab;
+    setClassView(service, { ...view, date, tab, chosen: service === "pilates" ? true : view.chosen, program: service === "service" ? pick.row.slug : view.program });
+    go(service === "service" ? "svcclass" : service);
   }
 
   async function createBooking() {
@@ -374,6 +589,7 @@ function MemberApp() {
       return;
     }
     setBusy(true);
+    let booked: Booking | null = null;
     try {
       const res = await api<{ booking: Booking }>("/api/bookings", {
         method: "POST",
@@ -386,9 +602,7 @@ function MemberApp() {
           title: `${selectedSport.icon} ${selectedSport.name}${selectedSlot ? ` · ${selectedSlot.courtName}` : ""}`,
         }),
       });
-      setPendingBooking(res.booking);
-      setPendingItem(null);
-      go("payment");
+      booked = res.booking;
     } catch (error) {
       if ((error as Error & { status?: number }).status === 409) {
         setSelectedSlot(null);
@@ -399,9 +613,12 @@ function MemberApp() {
     } finally {
       setBusy(false);
     }
+    // Opened after the booking call has finished, so the payment keeps its own busy state.
+    if (booked) startCheckout({ booking: booked });
   }
 
-  async function pay(method: "wallet" | "promptpay") {
+  async function pay(method: "wallet" | "promptpay", target: CheckoutTarget = { booking: pendingBooking, item: pendingItem }, requestId = checkoutId) {
+    const { booking: pendingBooking, item: pendingItem } = target;
     if (!pendingBooking && !pendingItem) return;
     setBusy(true);
     try {
@@ -413,57 +630,52 @@ function MemberApp() {
           body: JSON.stringify({
             bookingNo: bookingNo(pendingBooking),
             method,
-            requestId: checkoutId,
-            itemName: pendingBooking.title,
+            requestId,
+            itemName: payItemName(pendingBooking),
           }),
         });
         nextPaymentStatus = payment.status === "created" ? "created" : "paid";
         createdPaymentNo = payment.paymentNo || "";
-        if (nextPaymentStatus === "created") notice("สร้างรายการชำระเงินแล้ว กรุณารอการยืนยันจากระบบ");
       } else if (pendingItem?.save === "coupon" && pendingItem.couponId) {
         const couponPayment = await api<{ status?: string; paymentNo?: string }>("/api/coupons/buy", {
           method: "POST",
-          body: JSON.stringify({ couponId: pendingItem.couponId, method, requestId: checkoutId }),
+          body: JSON.stringify({ couponId: pendingItem.couponId, method, requestId }),
         });
         nextPaymentStatus = couponPayment.status === "created" ? "created" : "paid";
         createdPaymentNo = couponPayment.paymentNo || "";
-        if (nextPaymentStatus === "created") notice("สร้างรายการชำระเงินคูปองแล้ว กรุณารอการยืนยันจากระบบ");
       } else if (pendingItem?.save === "pause" && pendingItem.membershipId && pendingItem.pauseStart && pendingItem.pauseDays) {
         const pause = await api<{ status?: string; paymentNo?: string }>("/api/memberships/pause", {
           method: "POST",
-          body: JSON.stringify({ membershipId: pendingItem.membershipId, startDate: pendingItem.pauseStart, days: pendingItem.pauseDays, method, requestId: checkoutId }),
+          body: JSON.stringify({ membershipId: pendingItem.membershipId, startDate: pendingItem.pauseStart, days: pendingItem.pauseDays, method, requestId }),
         });
         nextPaymentStatus = pause.status === "created" ? "created" : "paid";
         createdPaymentNo = pause.paymentNo || "";
-        if (nextPaymentStatus === "created") notice("สร้างคำขอพักการใช้งานแล้ว กรุณารอการยืนยันจากระบบ");
       } else if (pendingItem?.save === "renewal" && pendingItem.userCouponId) {
-        const renewal = await api<{ status?: string; paymentNo?: string }>("/api/coupons/renew", { method: "POST", body: JSON.stringify({ userCouponId: pendingItem.userCouponId, method, requestId: checkoutId }) });
+        const renewal = await api<{ status?: string; paymentNo?: string }>("/api/coupons/renew", { method: "POST", body: JSON.stringify({ userCouponId: pendingItem.userCouponId, method, requestId }) });
         nextPaymentStatus = renewal.status === "created" ? "created" : "paid";
         createdPaymentNo = renewal.paymentNo || "";
-        if (nextPaymentStatus === "created") notice("สร้างคำขอต่ออายุคูปองแล้ว กรุณารอการยืนยันจากระบบ");
       } else if (pendingItem?.save === "topup") {
-        const topupPayment = await api<{ status?: string; paymentNo?: string }>("/api/wallet/topup", { method: "POST", body: JSON.stringify({ amount: pendingItem.amount, requestId: checkoutId }) });
+        const topupPayment = await api<{ status?: string; paymentNo?: string }>("/api/wallet/topup", { method: "POST", body: JSON.stringify({ amount: pendingItem.amount, requestId }) });
         nextPaymentStatus = topupPayment.status === "created" ? "created" : "paid";
         createdPaymentNo = topupPayment.paymentNo || "";
-        if (nextPaymentStatus === "created") notice("สร้างรายการเติมเงินแล้ว กรุณารอการยืนยันจากระบบ");
       } else if (pendingItem) {
         const payment = await api<{ status?: string; paymentNo?: string }>("/api/payments", {
           method: "POST",
-          body: JSON.stringify({ contentId: pendingItem.contentId, trainerId: pendingItem.trainerId, trainerPackage: pendingItem.trainerPackage, method, requestId: checkoutId }),
+          body: JSON.stringify({ contentId: pendingItem.contentId, trainerId: pendingItem.trainerId, trainerPackage: pendingItem.trainerPackage, method, requestId }),
         });
         nextPaymentStatus = payment.status === "created" ? "created" : "paid";
         createdPaymentNo = payment.paymentNo || "";
-        if (nextPaymentStatus === "created") notice("สร้างรายการชำระเงินแล้ว กรุณารอการยืนยันจากระบบ");
       }
       await refresh();
       if (pendingItem?.save === "coupon") await loadCoupons();
       setLastPaymentStatus(nextPaymentStatus);
       if (nextPaymentStatus === "created" && createdPaymentNo) {
-        // PromptPay: show the QR with the exact amount and let the member attach the slip.
+        // PromptPay: the QR page ("สแกนชำระเงิน") with the exact amount says what to do next.
         setPromptPayNo(createdPaymentNo);
         go("paypromptpay");
         return;
       }
+      if (nextPaymentStatus === "created") notice("สร้างรายการชำระเงินแล้ว กรุณารอการยืนยันจากระบบ");
       go("success");
       if (nextPaymentStatus === "paid") notice("ชำระเงินสำเร็จ");
     } catch (error) {
@@ -495,6 +707,30 @@ function MemberApp() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // แก้ 6: tapping a price opens the QR payment ("สแกนชำระเงิน") at once. The method screen comes first
+  // only when the app credit covers the amount (credit pays instantly) or PromptPay is not set up.
+  function startCheckout(next: { booking?: Booking | null; item?: PendingItem | null }) {
+    if (busy) return;
+    const target: CheckoutTarget = { booking: next.booking ?? null, item: next.item ?? null };
+    setPendingBooking(target.booking);
+    setPendingItem(target.item);
+    const amount = Number(target.booking?.amount ?? target.item?.amount ?? 0);
+    const creditCovers = target.item?.save !== "topup" && amount > 0 && Number(data?.wallet.balance ?? 0) >= amount;
+    if (creditCovers || data?.promptPayEnabled === false) {
+      go("payment");
+      return;
+    }
+    const requestId = newRequestId();
+    setCheckoutId(requestId);
+    void pay("promptpay", target, requestId);
+  }
+
+  // The weekly discount the member claimed (Promotion), as checkout charges it.
+  function priceAfterDeal(price: number, scope: string | null) {
+    const deal = data?.weeklyDiscount;
+    return deal && scope && deal.scope.includes(scope) ? discounted(price, deal.percent) : price;
   }
 
   // Payment: item, amount and method before money moves (wallet) or a PromptPay request is made.
@@ -560,15 +796,14 @@ function MemberApp() {
 
   function topup(amount: number) {
     if (amount < 50 || amount > 50000) return;
-    setPendingBooking(null);
-    setPendingItem({ title: "เติมเงิน PPA Wallet", amount, back: "wallet", save: "topup" });
-    go("payment");
+    startCheckout({ item: { title: "เติมเงิน PPA Wallet", amount, back: "wallet", save: "topup" } });
   }
 
-  function buyCoupon(coupon: Coupon, back: Screen = "coupon") {
-    setPendingBooking(null);
-    setPendingItem({ title: coupon.name, amount: Number(coupon.price || 0), back, save: "coupon", couponId: coupon.id });
-    go("payment");
+  // price: what a class page shows after the weekly deal; Fitness/Swim coupon tabs work it out here.
+  function buyCoupon(coupon: Coupon, back: Screen = "coupon", price?: number) {
+    const meta = parseMeta(coupon.metadata);
+    const scope = meta.tab === "coupon" ? (typeof meta.page === "string" && meta.page ? meta.page : "fitness") : null;
+    startCheckout({ item: { title: coupon.name, amount: price ?? priceAfterDeal(Number(coupon.price || 0), scope), back, save: "coupon", couponId: coupon.id } });
   }
 
   function openPlans(tab: PlanTab = "monthly", from: Screen = screen) {
@@ -583,7 +818,18 @@ function MemberApp() {
       openPlans("monthly", "gymnos");
       return;
     }
+    if (target === "swim") setSwimTab("package");
     go(target);
+  }
+
+  // Member packages (Promotion › Member): bought after the member number and OTP of the last 30 minutes.
+  function buyMemberPackage(item: ContentItem, verified: boolean) {
+    if (!verified) {
+      setMemberBuy(item);
+      go("memverify");
+      return;
+    }
+    selectPackage(item, "promotion");
   }
 
   function openRenewCoupon(coupon: Coupon, from: Screen = screen) {
@@ -598,25 +844,21 @@ function MemberApp() {
   }
 
   // Monthly / Time packages: the server resolves price and grant terms from the catalog id.
-  function selectPackage(item: ContentItem) {
+  function selectPackage(item: ContentItem, back: Screen = screen === "swim" ? "swim" : "plans") {
     const membership = item.contentType === "membership_plan";
-    setPendingBooking(null);
-    setPendingItem({ contentId: item.id, title: item.title, amount: Number(item.price), back: "plans", save: membership ? "membership" : "class", itemType: membership ? "membership" : item.contentType });
-    go("payment");
+    const meta = parseMeta(item.metadata);
+    const scope = meta.memberOnly === true ? null : typeof meta.page === "string" && meta.page ? meta.page : "fitness";
+    startCheckout({ item: { contentId: item.id, title: item.title, amount: priceAfterDeal(Number(item.price), scope), back, save: membership ? "membership" : "class", itemType: membership ? "membership" : item.contentType } });
   }
 
   function requestPause(input: { membershipId: number; startDate: string; days: number; option: ContentItem }) {
-    setPendingBooking(null);
-    setPendingItem({ title: t("{{value0}} {{value1}} วัน", { value0: t(input.option.title), value1: input.days }), amount: Number(input.option.price), back: "plans", save: "pause", membershipId: input.membershipId, pauseStart: input.startDate, pauseDays: input.days });
-    go("payment");
+    startCheckout({ item: { title: t("{{value0}} {{value1}} วัน", { value0: t(input.option.title), value1: input.days }), amount: Number(input.option.price), back: screen === "swim" ? "swim" : "plans", save: "pause", membershipId: input.membershipId, pauseStart: input.startDate, pauseDays: input.days } });
   }
 
   function renewCoupon(input: { userCouponId: number; option: ContentItem; title: string }) {
-    setPendingBooking(null);
     // Same amount the server charges: price per month × renewal months (app/api/coupons/renew).
     const months = Number(parseMeta(input.option.metadata).months) || 1;
-    setPendingItem({ title: `${t(input.option.title)} · ${t(input.title)}`, amount: Number(input.option.price) * months, back: "plans", save: "renewal", userCouponId: input.userCouponId });
-    go("payment");
+    startCheckout({ item: { title: `${t(input.option.title)} · ${t(input.title)}`, amount: Number(input.option.price) * months, back: screen === "swim" ? "swim" : "plans", save: "renewal", userCouponId: input.userCouponId } });
   }
 
   async function refreshGroups() {
@@ -753,6 +995,8 @@ function MemberApp() {
   const historyBookings = data.bookings.filter((booking) => !isUpcoming(booking)).sort((a, b) => new Date(b.startsAt || b.starts_at || "").getTime() - new Date(a.startsAt || a.starts_at || "").getTime());
   const myTrainer = data.trainers.find((trainer) => trainer.slug === myTrainerSlug);
   const activeMembership = data.memberships.find((membership) => membership.status === "active" && new Date(membership.startsAt).getTime() <= now && new Date(membership.endsAt).getTime() > now) || null;
+  // Active Member (แก้ 11): a package or time pass in force. The server checks the class time itself.
+  const activeMember = Boolean(activeMembership) || data.entitlements.some((right) => right.entitlementType === "time_pass" && right.status === "active" && (!right.endsAt || wallClockTime(right.endsAt) > now));
   const membershipExpiry = activeMembership ? new Date(activeMembership.endsAt).toLocaleDateString(localeTag(), { day: "numeric", month: "short", year: "numeric" }) : "ยังไม่มีแพ็กเกจ";
   const activeCouponTab = couponTab ?? (data.coupons.length || data.expiredCoupons.length ? "mine" : "buy");
   const otherCoupons = couponStore.filter((coupon) => parseMeta(coupon.metadata).tab !== "coupon");
@@ -795,7 +1039,7 @@ function MemberApp() {
               <header className="greet">
                 <div className="greet-copy"><div className="g1">{t("สวัสดี")}</div><div className="g2">{data.user.displayName || t("PPA Member")}</div><h1 className="home-brand">PPA Sport Complex</h1></div>
                 <button className="home-bubble reward" onClick={() => go("reward")}><span aria-hidden="true">🪙</span><small>{t("แลกรางวัล")}</small></button>
-                <button className="home-bubble level" onClick={() => go("profile")}><span aria-hidden="true">{data.user.avatar || "💪"}</span><small>{t("ระดับ")}</small></button>
+                <button className="home-bubble level" onClick={() => go("mystatus")}><span aria-hidden="true">{data.user.avatar || "💪"}</span><small>{t("ระดับ")}</small></button>
               </header>
 
               <button className="member-card premium-card" onClick={() => go("membership")}>
@@ -805,11 +1049,7 @@ function MemberApp() {
 
               <HomeCarousel items={managedSlides} onOpen={go} />
 
-              <button className="live-banner" onClick={() => go("livetv")}>
-                <div className="lb-head"><span className="live-pill">{t("Live TV")}</span><strong>{t("BIG SCREEN LIVE")}</strong></div>
-                <div className="ticker-wrap">{liveItems.length ? <div className="live-ticker-track">{liveItems.map((item) => <span key={item.id}>{item.icon} {t(item.title)} · {t(item.subtitle) || t(item.body)}</span>)}</div> : t("ยังไม่มีรายการถ่ายทอดสด")}</div>
-                <small>{t("แมตช์สดในคลับ")}</small>
-              </button>
+              <BigScreenBanner programs={screenPrograms} now={now} onOpen={() => go("livetv")} />
 
               <FindYourGameRow groups={data.groups} now={now} onOpen={() => go("groups")} onCreate={() => go("groups")} />
 
@@ -862,47 +1102,25 @@ function MemberApp() {
             </div>
           )}
 
-          {screen === "courts" && (
-            <div className="page">
-              <Top title={selectedSport ? `${selectedSport.icon} ${t(selectedSport.name)}` : t("จองสนาม")} onBack={() => go("sports")} />
-              <div className="booking-focus">
-                <span>{t("เลือกบริการ")}</span>
-                <strong>{selectedSport?.icon} {t(selectedSport?.name)}</strong>
-                <small>{t(selectedSport?.description)}</small>
-              </div>
-              <div className="sport-strip">
-                {data.sports.map((sport) => (
-                  <button className={selectedSport?.slug === sport.slug ? "on" : ""} key={sport.slug} onClick={() => pickSport(sport)}>
-                    {sport.icon}<span>{t(sport.name)}</span>
-                  </button>
-                ))}
-              </div>
-              {selectedSport && <BookingCalendar key={selectedSport.slug} sport={selectedSport.slug} value={date} revision={availabilityRevision} onChange={(nextDate) => { setSelectedSlot(null); setDate(nextDate); }} />}
-              <div className="slot-toolbar"><span>{new Date(`${date}T00:00:00+07:00`).toLocaleDateString(localeTag(), { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Bangkok" })}</span><strong>{slotsLoading ? <><Spinner />{t("กำลังตรวจสอบ…")}</> : t("{{value0}} ช่วงเวลาว่าง", { value0: selectedSportSlots.filter(([, group]) => group.some((slot) => slot.available)).length })}</strong></div>
-              {!slotsLoading && slotsResult?.error && <div role="alert" className="calendar-error">{t("โหลดเวลาว่างไม่สำเร็จ")}<button onClick={() => setAvailabilityRevision((value) => value + 1)}>{t("ลองใหม่")}</button></div>}
-              <div className="slot-list">
-                {slotsLoading && selectedSport?.requiresBooking ? <SlotSkeleton /> : null}
-                {selectedSportSlots.map(([time, group]) => (
-                  <article key={time}>
-                    <strong>{time}</strong>
-                    <div>
-                      {group.map((slot) => (
-                        <button disabled={!slot.available} className={selectedSlot === slot ? "on" : ""} key={`${slot.courtId}-${slot.time}`} onClick={() => { setSelectedSlot(slot); setPlayers((value) => Math.min(value, slot.capacity)); }}>
-                          {courtName(slot.courtName)}<small>{slot.available ? t("{{value0}} ฿", { value0: money(slot.rate) }) : slot.status === "past" ? t("ผ่านเวลาแล้ว") : slot.status === "closed" ? t("ปิดให้บริการ") : t("เต็ม")}</small>
-                        </button>
-                      ))}
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {!slotsLoading && !slotsResult?.error && !selectedSportSlots.length && <Empty text={t("ยังไม่มีสนามเปิดให้จองสำหรับบริการนี้")} />}
-              {selectedSlot && !slotsLoading && (
-                <div className="sticky-summary">
-                  <Summary sport={selectedSport} slot={selectedSlot} players={players} date={date} />
-                  <button className="primary" disabled={busy} onClick={() => go("datetime")}>{t("👥 เลือกจำนวนผู้เล่นและสรุป")}</button>
-                </div>
-              )}
-            </div>
+          {screen === "courts" && selectedSport && (
+            <SportScreen
+              key={selectedSport.slug}
+              sport={selectedSport}
+              sports={data.sports}
+              groups={data.groups}
+              now={now}
+              busy={busy}
+              revision={availabilityRevision}
+              onBack={() => go("home")}
+              onBook={(request) => void bookCourt(request)}
+              onJoinRank={askJoinRank}
+              onOpenLevel={() => go("mystatus")}
+              onCreateGroup={createGroup}
+              onJoinGroup={joinGroup}
+              onLeaveGroup={askLeaveGroup}
+              onCloseGroup={askCloseGroup}
+              onRefreshGroups={() => void refreshGroups().catch(() => {})}
+            />
           )}
 
           {screen === "datetime" && (
@@ -941,12 +1159,12 @@ function MemberApp() {
               booking={pendingBooking}
               item={pendingItem}
               wallet={data.wallet.balance}
-              onBack={() => go(pendingItem?.back || "summary")}
+              onBack={() => go(pendingItem?.back || bookingBack || "summary")}
               onPay={askPay}
             />
           )}
 
-          {screen === "paypromptpay" && promptPayNo && <PromptPayScreen key={promptPayNo} paymentNo={promptPayNo} onBack={() => go("wallet")} onDone={() => { void refresh().catch(() => {}); go("wallet"); }} />}
+          {screen === "paypromptpay" && promptPayNo && <PromptPayScreen key={promptPayNo} paymentNo={promptPayNo} onBack={() => go(pendingItem?.back || (pendingBooking ? bookingBack : null) || "wallet")} onDone={() => { void refresh().catch(() => {}); go("wallet"); }} />}
 
           {screen === "success" && (
             <div className="page centered">
@@ -981,39 +1199,78 @@ function MemberApp() {
           )}
 
           {screen === "gymnos" && <GymnosHub onBack={() => go("home")} onOpen={openFromGymnos} />}
-          {screen === "svcclass" && <ServiceClassScreen items={appContent} hasActiveMembership={Boolean(activeMembership)} onBack={() => go(hubReturn)} onSchedule={() => go("classschedule")} />}
+
           {screen === "fitness" && <HubScreen title={t("Fitness Pack")} back={() => go("gymnos")} items={servicePackages.map(contentToPack).filter((item) => item.screen === "fitness" || item.key.includes("fitness"))} onSelect={selectClass} extra={<TrainerStrip trainers={data.trainers} onOpen={(trainer) => { setSelectedTrainer(trainer); setTrainerDetail(true); go("trainer"); }} />} />}
-          {screen === "swim" && <HubScreen title={t("Swim Pack")} back={() => go(hubReturn)} items={packagesForScreen(servicePackages, "swim")} onSelect={selectClass} extra={<button className="primary swim-plans" onClick={() => openPlans("monthly", "swim")}>{t("🏊 ดูแพ็กเกจ Fitness + Swim")}</button>} />}
-          {screen === "hyrox" && <HubScreen title="HYROX" back={() => go(hubReturn)} items={packagesForScreen(servicePackages, "hyrox")} onSelect={selectClass} extra={<Schedule title={t("HYROX Class Schedule")} items={scheduleForScreen(classScheduleItems, "hyrox")} onBook={(time, item) => { setPendingItem({ contentId: item?.id, title: `${item?.title || "HYROX Class"} · ${time}`, amount: Number(item?.price || 700), back: "hyrox", save: "class", itemType: "class" }); setPendingBooking(null); go("payment"); }} />} />}
-          {screen === "pilates" && <HubScreen title={t("Pilates")} back={() => go(hubReturn)} items={packagesForScreen(servicePackages, "pilates")} onSelect={selectClass} extra={<Schedule title={t("Reformer Schedule")} items={scheduleForScreen(classScheduleItems, "pilates")} onBook={(time, item) => { setPendingItem({ contentId: item?.id, title: `${item?.title || "Pilates Reformer"} · ${time}`, amount: Number(item?.price || 950), back: "pilates", save: "class", itemType: "class" }); setPendingBooking(null); go("payment"); }} />} />}
-          {screen === "airfit" && <HubScreen title="Airfit" back={() => go(hubReturn)} items={packagesForScreen(servicePackages, "airfit")} onSelect={selectClass} extra={<Schedule title={t("Airfit Slots")} items={scheduleForScreen(classScheduleItems, "airfit")} onBook={(time, item) => { setPendingItem({ contentId: item?.id, title: `${item?.title || "Airfit"} · ${time}`, amount: Number(item?.price || 199), back: "airfit", save: "class", itemType: "class" }); setPendingBooking(null); go("payment"); }} />} />}
+          {screen === "swim" && (
+            <PackagePlansScreen
+              tab={swimTab}
+              page="swim"
+              onTab={setSwimTab}
+              contentItems={appContent}
+              couponStore={couponStore}
+              data={data}
+              now={now}
+              busy={busy}
+              discount={data.weeklyDiscount}
+              onBack={() => go(hubReturn)}
+              onSelectContent={(item) => selectPackage(item, "swim")}
+              onBuyCoupon={(coupon) => buyCoupon(coupon, "swim")}
+              onRequestPause={requestPause}
+              onRenewCoupon={renewCoupon}
+            />
+          )}
+          {(screen === "hyrox" || screen === "pilates" || screen === "airfit" || screen === "svcclass") && (() => {
+            const service: ClassService = screen === "svcclass" ? "service" : screen;
+            return (
+              <ClassServiceScreen
+                key={screen}
+                service={service}
+                title={screen === "hyrox" ? "HYROX" : screen === "pilates" ? "Pilates" : screen === "airfit" ? "Airfit" : "Service Class"}
+                icon={screen === "hyrox" ? "🔥" : screen === "pilates" ? "🤸" : screen === "airfit" ? "🪂" : "🧘"}
+                coupons={data.coupons}
+                couponStore={couponStore}
+                trainers={data.trainers}
+                memberships={data.memberships}
+                activeMember={activeMember}
+                discount={data.weeklyDiscount}
+                now={now}
+                busy={busy}
+                revision={classRevision}
+                view={classView(service)}
+                onView={(view) => setClassView(service, view)}
+                onBack={() => go(hubReturn)}
+                onBuyCoupon={(coupon, price) => buyCoupon(coupon, screen, price)}
+                onReserve={askReserveClass}
+                onPickTrainer={(program) => openTrainerPicker(service, program)}
+                onOpenTimetable={() => go("classschedule")}
+                onOpenPlans={() => openPlans("monthly", screen)}
+              />
+            );
+          })()}
 
           {screen === "promotion" && (
-            <div className="page">
-              <Top title={t("Promotion")} onBack={() => go(hubReturn)} />
-              {managedSlides[0] ? <div className="promo-card"><span>{t("MEMBER DEAL")}</span><strong>{t(managedSlides[0].title)}</strong><button onClick={() => go((managedSlides[0].targetScreen as Screen) || "plans")}>{t(managedSlides[0].actionLabel) || t("ดูแพ็กเกจ")}</button></div> : <Empty text={t("ยังไม่มีโปรโมชั่นประกาศในขณะนี้")} />}
-              <SectionTitle title={t("ดีลประจำสัปดาห์")} />
-              <div className="list">
-                {servicePackages.map(contentToPack).map((item) => <button key={item.key} onClick={() => selectClass(item)}>{item.icon} {t(item.name)}<small>{t(item.desc)} · {money(item.price)} ฿</small></button>)}
-              </div>
-            </div>
+            <PromotionScreen
+              items={appContent}
+              onBack={() => go(hubReturn)}
+              onClaimed={() => { void refresh().catch(() => {}); void loadCoupons().catch(() => {}); }}
+              onOpen={(target) => {
+                if (target === "trainer") { setTrainerPick(null); setTrainerDetail(false); go("trainer"); return; }
+                if (target === "plans") { openPlans("package", "promotion"); return; }
+                go(target as Screen);
+              }}
+              onBuyMember={buyMemberPackage}
+              notice={notice}
+            />
           )}
+          {screen === "memverify" && <MemberVerifyScreen item={memberBuy} onBack={() => go("promotion")} onVerified={(item) => { setMemberBuy(null); selectPackage(item, "promotion"); }} />}
 
-          {screen === "livetv" && (
-            <div className="page">
-              <Top title={t("Live TV")} onBack={() => go("home")} />
-              <div className="tv-stage"><span>{t("Live TV")}</span><strong>PPA Arena Channel</strong><small>{t(liveItems[0]?.body) || t("ยังไม่มีรายการถ่ายทอดสด")}</small></div>
-              <div className="list compact">
-                {liveItems.map((item) => <article className="club-broadcast" key={item.id}><strong>{t(item.title)}</strong><p>{t(item.subtitle) || t(item.body) || "-"}</p></article>)}
-                {!liveItems.length && <Empty text={t("ยังไม่มีตารางถ่ายทอดสดประกาศในขณะนี้")} />}
-              </div>
-            </div>
-          )}
+          {screen === "livetv" && <BigScreenScreen programs={screenPrograms} now={now} onBack={() => go("home")} />}
 
           {screen === "wallet" && (
             <div className="page">
               <Top title={t("กระเป๋าเงิน")} onBack={() => go("profile")} />
               <BigBalance label={t("ยอดเงินคงเหลือ")} value={`${money(data.wallet.balance)}`} unit="฿" />
+              <button type="button" className="renew-link" onClick={() => go("buyhistory")}><span aria-hidden="true">🧾</span><b>{t("ประวัติธุรกรรมทั้งหมด")}</b><i aria-hidden="true">›</i></button>
               <WalletPanel coinBalance={data.wallet.coinBalance} pointBalance={data.wallet.pointBalance} ledger={data.walletLedger} pending={data.pendingPayments} promptPayEnabled={data.promptPayEnabled ?? true} busy={busy} onTopup={topup} onPayPending={(paymentNo) => { setPromptPayNo(paymentNo); go("paypromptpay"); }} onCancelPending={askCancelPending} />
             </div>
           )}
@@ -1077,7 +1334,7 @@ function MemberApp() {
               </button>
               <div className="prototype-list">
                 <MenuItem icon="📦" title={t("แพ็กเกจของฉัน")} onClick={() => openPlans("monthly", "membership")} />
-                <MenuItem icon="🧾" title={t("ประวัติการซื้อ")} onClick={() => go("mybooking")} />
+                <MenuItem icon="🧾" title={t("ประวัติการซื้อ")} onClick={() => go("buyhistory")} />
                 <MenuItem icon="🚪" title={t("การเข้าใช้บริการ")} onClick={() => go("checkin")} />
                 <MenuItem icon="🎟️" title={t("คูปองของฉัน")} onClick={() => go("mycoupons")} />
                 <MenuItem icon="⭐" title={t("คะแนนสะสม")} onClick={() => go("reward")} />
@@ -1117,7 +1374,21 @@ function MemberApp() {
 
           {screen === "trainer" && (
             <div className="page trainer-page">
-              {!trainerDetail ? (
+              {trainerPick ? (
+                <>
+                  <Top title={t("เลือกผู้สอน")} icon="🧑‍🏫" onBack={() => { const back = trainerPick.service === "service" ? "svcclass" : trainerPick.service; setTrainerPick(null); go(back); }} />
+                  <div className="trainer-pick-note">{t("เลือกผู้สอนสำหรับ {{value0}}", { value0: t(trainerPick.program.title) })}<small>{t("แตะชื่อผู้สอน แล้วระบบจะพากลับไปเลือกวันและเวลา")}</small></div>
+                  <div className="prototype-list">
+                    {trainersFor(trainerPick.program, data.trainers).map((trainer) => (
+                      <button className={classView(trainerPick.service).trainers?.[trainerPick.program.slug] === trainer.id ? "trainer-list-card on" : "trainer-list-card"} key={trainer.slug} onClick={() => pickTrainer(trainer)}>
+                        <TrainerAvatar trainer={trainer} />
+                        <span><b>{trainer.name} ({trainer.nickname})</b><small>{t(trainer.role)} · {t("ประสบการณ์ {{value0}}", { value0: t(trainer.experience) })}</small></span>
+                      </button>
+                    ))}
+                  </div>
+                  {!data.trainers.length ? <Empty text={t("ยังไม่มีผู้สอนในระบบ")} /> : null}
+                </>
+              ) : !trainerDetail ? (
                 <>
                   <Top title={t("เทรนเนอร์")} icon="🧑‍🏫" />
                   <div className="reward-label">{t("เทรนเนอร์ประจำของฉัน")}</div>
@@ -1230,9 +1501,7 @@ function MemberApp() {
                               return;
                             }
                             const plan = trainerPlans(selectedTrainer)[trainerPlanIndex];
-                            setPendingBooking(null);
-                            setPendingItem({ trainerId: selectedTrainer.id, trainerPackage: plan.title, title: `PT ${selectedTrainer.name} · ${activeTrainerDay?.day || ""} ${slot.time} · ${plan.title}`, amount: plan.price, back: "trainer", save: "class", itemType: "trainer" });
-                            go("payment");
+                            startCheckout({ item: { trainerId: selectedTrainer.id, trainerPackage: plan.title, title: `PT ${selectedTrainer.name} · ${activeTrainerDay?.day || ""} ${slot.time} · ${plan.title}`, amount: plan.price, back: "trainer", save: "class", itemType: "trainer" } });
                           }}
                         >
                           {slot.time}<small>{full ? t("ไม่ว่าง") : t("ว่าง")}</small>
@@ -1248,6 +1517,22 @@ function MemberApp() {
           {screen === "groups" && (
             <GroupsScreen groups={data.groups} sports={data.sports} now={now} busy={busy} onBack={() => go("home")} onCreate={createGroup} onJoin={joinGroup} onLeave={askLeaveGroup} onClose={askCloseGroup} />
           )}
+
+          {screen === "mystatus" && (
+            <MemberStatusScreen
+              tier={data.memberTier}
+              ratings={data.skillRatings || []}
+              tiers={data.skillTiers || []}
+              coinBalance={data.wallet.coinBalance}
+              pointBalance={data.wallet.pointBalance}
+              onBack={() => go("profile")}
+              onRewards={() => go("reward")}
+              onHistory={() => go("buyhistory")}
+              onBuffetRank={() => { const badminton = data.sports.find((sport) => sport.slug === "badminton"); if (badminton) pickSport(badminton); }}
+            />
+          )}
+
+          {screen === "buyhistory" && <TransactionHistoryScreen onBack={() => go("wallet")} />}
 
           {screen === "notifications" && (
             <div className="page">
@@ -1277,9 +1562,7 @@ function MemberApp() {
               onBack={() => go("home")}
               onBuy={(item) => {
                 if (item.price > 0) {
-                  setPendingBooking(null);
-                setPendingItem({ contentId: item.id, title: item.title, amount: Number(item.price), back: screen, save: "class", itemType: String(contentMeta(item).itemType || item.contentType || "class") });
-                  go("payment");
+                  startCheckout({ item: { contentId: item.id, title: item.title, amount: Number(item.price), back: screen, save: "class", itemType: String(contentMeta(item).itemType || item.contentType || "class") } });
                   return;
                 }
                 if (item.targetScreen) go(item.targetScreen as Screen);
@@ -1292,21 +1575,12 @@ function MemberApp() {
             <ManagedFeatureScreen
               items={contentByType(appContent, "service_package")}
               onBack={() => go("home")}
-              onBuy={(item) => {
-                setPendingBooking(null);
-                setPendingItem({ contentId: item.id, title: item.title, amount: Number(item.price), back: "classhub", save: "class", itemType: String(contentMeta(item).itemType || item.contentType || "class") });
-                go("payment");
-              }}
+              onBuy={(item) => startCheckout({ item: { contentId: item.id, title: item.title, amount: Number(item.price), back: "classhub", save: "class", itemType: String(contentMeta(item).itemType || item.contentType || "class") } })}
               screen="classhub"
             />
           )}
 
-          {screen === "classschedule" && (
-            <div className="page">
-              <Top title={t("ตารางคลาส")} onBack={() => go("home")} />
-              <Schedule title={t("Class Schedule")} items={classScheduleItems} onBook={(time, item) => { setPendingItem({ contentId: item?.id, title: `${item?.title || "Class"} · ${time}`, amount: Number(item?.price || 0), back: "classschedule", save: "class", itemType: "class" }); setPendingBooking(null); go("payment"); }} />
-            </div>
-          )}
+          {screen === "classschedule" && <TimetableScreen onBack={() => go("svcclass")} onOpen={openFromTimetable} />}
 
           {(screen === "qr" || screen === "scanqr") && <ScanScreen data={data} booking={pendingBooking} accessQr={accessQr} qrSeconds={qrSeconds} onCheckin={() => go("checkin")} />}
 
@@ -1321,6 +1595,8 @@ function MemberApp() {
               </div>
               <div className="prototype-list">
                 <MenuItem icon="👛" title={t("กระเป๋าเงิน & การชำระเงิน")} onClick={() => go("wallet")} />
+                <MenuItem icon="💎" title={t("ระดับสมาชิก & ฝีมือ")} meta={data.memberTier ? t(data.memberTier.name) : undefined} onClick={() => go("mystatus")} />
+                <MenuItem icon="🧾" title={t("ประวัติธุรกรรม")} onClick={() => go("buyhistory")} />
                 <MenuItem icon="🎖️" title={t("สมาชิกและแพ็กเกจ")} onClick={() => go("membership")} />
                 <MenuItem icon="📅" title={t("การจองของฉัน")} onClick={() => go("mybooking")} />
                 <MenuItem icon="🎓" title={t("คู่มือการใช้งาน")} meta={t("Buffet Rank · ก๊วน · เหรียญ")} onClick={() => setTutorial(1)} />
@@ -1379,7 +1655,7 @@ function MemberApp() {
         </div>
         <nav className="tabbar" id="tabbar" aria-label={t("เมนูหลัก")}>
           {tabs.map(([id, icon, label]) => (
-            <button className={screen === id ? "on" : ""} aria-current={screen === id ? "page" : undefined} key={id} onClick={() => { if (id === "trainer") setTrainerDetail(false); go(id); }}>
+            <button className={screen === id ? "on" : ""} aria-current={screen === id ? "page" : undefined} key={id} onClick={() => { if (id === "trainer") { setTrainerDetail(false); setTrainerPick(null); } go(id); }}>
               <TabBarIcon name={icon} />
               <span>{t(label)}</span>
             </button>
@@ -1439,20 +1715,6 @@ function MemberLoading() {
         </nav>
       </section>
     </main>
-  );
-}
-
-// Court times while availability loads: rows shaped like the real list, three courts each.
-function SlotSkeleton() {
-  return (
-    <>
-      {[0, 1, 2].map((row) => (
-        <article className="slot-skeleton" key={row} aria-hidden="true">
-          <i className="sk sk-time" />
-          <div><i className="sk sk-slot" /><i className="sk sk-slot" /><i className="sk sk-slot" /></div>
-        </article>
-      ))}
-    </>
   );
 }
 
@@ -1572,14 +1834,6 @@ function contentTypeForPack(item: AppPack) {
   if (item.screen === "plans" || item.name.toLowerCase().includes("premium")) return "membership";
   if (item.screen === "trainer" || item.name.toLowerCase().includes("pt")) return "trainer";
   return "class";
-}
-
-function packagesForScreen(items: ContentItem[], screen: Screen) {
-  return items.filter((item) => item.targetScreen === screen || contentMeta(item).category === screen).map(contentToPack);
-}
-
-function scheduleForScreen(items: ContentItem[], screen: Screen) {
-  return items.filter((item) => item.targetScreen === screen || contentMeta(item).category === screen);
 }
 
 function contentMeta(item: ContentItem): Record<string, unknown> {
@@ -1857,24 +2111,6 @@ function HubScreen({
       </div>
       {extra}
     </div>
-  );
-}
-
-function Schedule({ title, items = [], onBook }: { title: string; items?: ContentItem[]; onBook: (time: string, item?: ContentItem) => void }) {
-  return (
-    <>
-      <SectionTitle title={t(title)} />
-      <div className="chip-grid">
-        {items.map((item) => {
-          const meta = contentMeta(item);
-          const time = typeof meta.time === "string" ? meta.time : item.subtitle || "";
-          const full = meta.status === "full";
-          const closed = !time || ["closed", "off", "cancelled"].includes(String(meta.status));
-          return <button key={item.id} disabled={full || closed} onClick={() => onBook(time, item)}>{item.icon} {time || t(item.title)}<small>{full ? t("เต็ม") : closed ? t("ปิดรับจอง") : t("{{value0}} · {{value1}} ฿", { value0: t(item.title), value1: money(item.price) })}</small></button>;
-        })}
-      </div>
-      {!items.length && <Empty text={t("ยังไม่มีตารางคลาสเปิดให้จอง")} />}
-    </>
   );
 }
 

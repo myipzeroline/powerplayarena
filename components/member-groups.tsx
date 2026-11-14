@@ -1,6 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { Empty, SectionTitle, Top } from "@/components/member-ui";
+import { SectionLabel } from "@/components/member-schedule";
 import type { Group, Sport } from "@/components/member-types";
 import { localeTag, t } from "@/lib/i18n";
 import { missingPlayers, openGameSlots, playDayKind, wallClockTime } from "@/lib/package-presentation";
@@ -127,6 +128,83 @@ export function GroupsScreen({ groups, sports, now, busy, onBack, onCreate, onJo
         <label className="field">{t("จำนวนผู้เล่นทั้งหมด (รวมคุณ)")}<input type="number" inputMode="numeric" min={2} max={20} value={maxPlayers} onChange={(event) => setMaxPlayers(event.target.value)} onBlur={() => setMaxPlayers(String(clampPlayers(maxPlayers)))} /></label>
         <button type="submit" className="primary" disabled={busy || name.trim().length < 2 || !selectedSport}>{t("👥 สร้างก๊วน")}</button>
       </form>
+    </div>
+  );
+}
+
+// รายการที่ 3 (ก๊วน tab of a sport): create a group of this sport, today's ranking of the sport's groups,
+// the member's own groups, the club's other groups and the group rules (Coins for the busiest group of
+// the day and for groups that play three days in a row, paid by the daily job in lib/group-awards.ts).
+export function SportGroupsPanel({ sport, groups, now, busy, onCreate, onJoin, onLeave, onClose }: {
+  sport: Sport;
+  groups: Group[];
+  now: number;
+  busy: boolean;
+  onCreate: (input: NewGroup) => Promise<boolean>;
+  onJoin: (group: Group) => void;
+  onLeave: (group: Group) => void;
+  onClose: (group: Group) => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [ranking, setRanking] = useState(false);
+  const [name, setName] = useState("");
+  const [levelName, setLevelName] = useState(LEVEL_CHOICES[0]);
+  const [playAt, setPlayAt] = useState("");
+  const [maxPlayers, setMaxPlayers] = useState("6");
+  const sportGroups = groups.filter((group) => group.sportSlug === sport.slug);
+  const mine = sportGroups.filter((group) => Number(group.joined) || Number(group.isOwner));
+  const others = sportGroups.filter((group) => !Number(group.joined) && !Number(group.isOwner));
+  const ranked = [...sportGroups].sort((a, b) => Number(b.memberCount) - Number(a.memberCount)).slice(0, 10);
+  const sportName = t(sport.name);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const players = clampPlayers(maxPlayers);
+    setMaxPlayers(String(players));
+    if (await onCreate({ sportSlug: sport.slug, name: name.trim(), levelName, playAt: playAt || undefined, maxPlayers: players })) {
+      setName("");
+      setPlayAt("");
+      setCreating(false);
+    }
+  }
+
+  return (
+    <div className="sport-groups">
+      <button type="button" className="join-btn" aria-expanded={creating} onClick={() => setCreating((value) => !value)}>＋ {t("สร้างกลุ่มก๊วน{{value0}}", { value0: sportName })}</button>
+      {creating ? (
+        <form className="field-stack group-form" onSubmit={submit}>
+          <label className="field">{t("ชื่อก๊วน")}<input required minLength={2} maxLength={160} value={name} onChange={(event) => setName(event.target.value)} placeholder={t("เช่น ก๊วน{{value0}}สายชิว", { value0: sportName })} /></label>
+          <label className="field">{t("ระดับ")}<select value={levelName} onChange={(event) => setLevelName(event.target.value)}>{LEVEL_CHOICES.map((level) => <option key={level} value={level}>{t(level)}</option>)}</select></label>
+          <label className="field">{t("วันและเวลาเล่น (ไม่บังคับ)")}<input type="datetime-local" min={localInputValue(now)} max={localInputValue(now + 60 * 86_400_000)} value={playAt} onChange={(event) => setPlayAt(event.target.value)} /></label>
+          <label className="field">{t("จำนวนผู้เล่นทั้งหมด (รวมคุณ)")}<input type="number" inputMode="numeric" min={2} max={20} value={maxPlayers} onChange={(event) => setMaxPlayers(event.target.value)} onBlur={() => setMaxPlayers(String(clampPlayers(maxPlayers)))} /></label>
+          <button type="submit" className="primary" disabled={busy || name.trim().length < 2}>{t("👥 สร้างก๊วน")}</button>
+        </form>
+      ) : null}
+      <button type="button" className="rank-prize" aria-expanded={ranking} onClick={() => setRanking((value) => !value)}>🏆 {t("อันดับก๊วน{{value0}}ประจำวัน", { value0: sportName })}</button>
+      {ranking ? (
+        <ol className="rank-list group-ranking">
+          {ranked.map((group, index) => <li key={group.id}><span>{index + 1}. {group.name}</span><small>{t(group.levelName)} · {t("{{value0}} สมาชิก", { value0: group.memberCount })}</small></li>)}
+          {!ranked.length ? <li>{t("ยังไม่มีกลุ่มในกีฬานี้")}</li> : null}
+        </ol>
+      ) : null}
+      <SectionLabel>{t("กลุ่มก๊วน{{value0}}ของฉัน", { value0: sportName })}</SectionLabel>
+      <div className="group-list">
+        {mine.map((group) => <GroupCard key={group.id} group={group} now={now} busy={busy} onJoin={onJoin} onLeave={onLeave} onClose={onClose} />)}
+        {!mine.length ? <p className="slot-grid-empty">{t("ยังไม่ได้อยู่ในกลุ่มของกีฬานี้")}</p> : null}
+      </div>
+      <SectionLabel>{t("กลุ่มก๊วน{{value0}}อื่นๆ ในคลับ", { value0: sportName })}</SectionLabel>
+      <div className="group-list">
+        {others.map((group) => <GroupCard key={group.id} group={group} now={now} busy={busy} onJoin={onJoin} onLeave={onLeave} onClose={onClose} />)}
+        {!others.length ? <p className="slot-grid-empty">{t("ยังไม่มีกลุ่มอื่นในกีฬานี้")}</p> : null}
+      </div>
+      <section className="group-rules">
+        <h3>{t("กติกากลุ่มก๊วน{{value0}}", { value0: sportName })}</h3>
+        <ol>
+          <li>{t("เมื่อผู้จัดก๊วนชำระเงินจองสนามแล้ว ระบบแจ้งเวลานัดให้สมาชิกทุกคนในกลุ่มอัตโนมัติ")}</li>
+          <li>🏆 {t("กลุ่มที่มีสมาชิกมากสุดของวัน: ผู้จัดก๊วนรับ {{value0}} Coin · สมาชิกรับคนละ {{value1}} Coin", { value0: 2, value1: 1 })}</li>
+          <li>🔥 {t("กลุ่มที่มาเล่นติดต่อกันทุก 3 วัน: ผู้จัดก๊วนรับ {{value0}} Coin · สมาชิกรับคนละ {{value1}} Coin", { value0: 3, value1: 2 })}</li>
+        </ol>
+      </section>
     </div>
   );
 }

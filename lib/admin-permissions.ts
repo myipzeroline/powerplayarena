@@ -2,6 +2,11 @@ export const sectionPermissions: Record<string, string> = {
   dashboard: "dashboard.view", members: "members.manage", staff: "staff.manage", roles: "roles.manage",
   reports: "reports.view", content: "content.manage", coupons: "coupons.manage", bookings: "bookings.manage",
   trainers: "trainers.manage", audit: "settings.manage", security: "settings.manage", system: "settings.manage", analysis: "settings.manage",
+  // Big Screen program guide (app content) and Buffet Rank / Open Run (bookings at the club).
+  bigscreen: "content.manage", rank: "bookings.manage",
+  // Classes (programs, timetable, class rosters) run with bookings; Promotion (weekly deals, Member
+  // packages) is app content.
+  classes: "bookings.manage", promotions: "content.manage",
 };
 
 // Permissions for /api/admin/<resource> (any one is enough); null means the resource is not exposed.
@@ -12,6 +17,8 @@ const routePermissions: Record<string, string[]> = {
   qr: ["bookings.manage", "coupons.manage", "payments.manage"], profile: [], dashboard: ["dashboard.view"],
   // Receipts are printed at the counter (sales), by finance (payments) and for reports.
   receipts: ["payments.manage", "sales.manage", "reports.view"], reports: ["reports.view", "payments.manage"],
+  "screen-programs": ["content.manage"], rank: ["bookings.manage"], sports: ["bookings.manage"],
+  classes: ["bookings.manage"], promotions: ["content.manage"], "ppa-members": ["members.manage"],
 };
 
 export function requiredPermissions(resource: string, method: string) {

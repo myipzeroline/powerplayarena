@@ -4,6 +4,7 @@ import { Inter, Noto_Sans_Thai } from "next/font/google";
 import type { ReactNode } from "react";
 import "./styles.css";
 import "./responsive.css";
+import "./member-features.css";
 // Back-office styles load only under /AdminConsole (app/AdminConsole/layout.tsx).
 
 // Inter draws Latin text first in many member styles (prices, numbers, the PPA wordmark), so it is

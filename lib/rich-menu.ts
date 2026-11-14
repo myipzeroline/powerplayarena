@@ -1,7 +1,7 @@
 // Screens that LINE rich menu / deep links may open directly (?screen=...).
 export const richMenuScreens = [
   "home", "plans", "coupon", "mycoupons", "sports", "wallet", "help", "membership", "trainer",
-  "gymnos", "groups", "classhub", "classschedule", "livetv", "promotion",
+  "gymnos", "groups", "classhub", "classschedule", "livetv", "promotion", "hyrox", "pilates", "airfit",
 ] as const;
 
 // Reads ?screen= from the page URL, or from LIFF's `liff.state` parameter, which carries

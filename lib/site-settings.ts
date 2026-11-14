@@ -2,6 +2,10 @@
 // Safe to import from client components (no server-only dependencies).
 import { parseMeta } from "@/lib/package-presentation";
 import { rewardCost } from "@/lib/payment-presentation";
+import { programProblem } from "@/lib/class-programs";
+import { memberTiersProblem } from "@/lib/member-tier";
+import { dealProblem } from "@/lib/promotions";
+import { ratingSettingsProblem } from "@/lib/rank";
 
 type SettingItem = { id: number; contentType: string; slug: string; title: string; subtitle?: string | null; body?: string | null; metadata?: unknown };
 
@@ -121,12 +125,17 @@ export function needsConsent(policy: PrivacyPolicy | null, consent: ConsentState
   return Boolean(policy && consent?.version !== policy.version);
 }
 
-// AdminConsole save check: settings and rewards the member app would silently ignore are refused.
-export function contentProblem(contentType: string, slug: string, metadata: Record<string, unknown>) {
+// AdminConsole save check: settings, rewards, classes and deals the member app would silently ignore
+// (or could not book) are refused.
+export function contentProblem(contentType: string, slug: string, metadata: Record<string, unknown>, item: { title?: string; price?: number } = {}) {
   if (contentType === "reward") {
     return rewardCost(metadata) ? null : "reward: metadata.cost ต้องเป็นจำนวนเต็มบวก (จำนวน Coin)";
   }
+  if (contentType === "class_program") return programProblem({ id: 0, slug, title: item.title || slug, price: item.price ?? 0, metadata });
+  if (contentType === "promotion_deal") return dealProblem(metadata);
   if (contentType !== "site_setting") return null;
+  if (slug === "skill-rating") return ratingSettingsProblem(metadata);
+  if (slug === "member-tiers") return memberTiersProblem(metadata);
   if (slug === "privacy-policy") {
     return policyVersionOf(metadata) ? null : "privacy-policy: metadata.version ต้องเป็นตัวอักษร ตัวเลข . _ - ไม่เกิน 20 ตัว เช่น 2026-11-01";
   }

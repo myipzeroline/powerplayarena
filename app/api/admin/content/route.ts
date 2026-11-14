@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return validationErrorResponse(error);
   }
-  const problem = contentProblem(body.contentType, body.slug, body.metadata);
+  const problem = contentProblem(body.contentType, body.slug, body.metadata, { title: body.title, price: body.price });
   if (problem) return NextResponse.json({ message: problem }, { status: 400 });
 
   try {
@@ -75,7 +75,7 @@ export async function PUT(request: NextRequest) {
   } catch (error) {
     return validationErrorResponse(error);
   }
-  const problem = contentProblem(body.contentType, body.slug, body.metadata);
+  const problem = contentProblem(body.contentType, body.slug, body.metadata, { title: body.title, price: body.price });
   if (problem) return NextResponse.json({ message: problem }, { status: 400 });
 
   try {
