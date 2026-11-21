@@ -24,6 +24,11 @@ export const completionChecklist: Record<Lang, ChecklistGroup[]> = {
       { ready: true, text: "ขายแพ็กเกจและคูปองหน้าเคาน์เตอร์ พร้อมพิมพ์ใบเสร็จ" },
       { ready: false, text: "เครื่องมือลบข้อมูลสมาชิกตามคำขอ PDPA (ตอนนี้ทำด้วยมือเมื่อมีคำขอ)" },
     ] },
+    { menu: "ก๊วน", items: [
+      { ready: true, text: "ก๊วนที่สมาชิกสร้าง (รูป คำอธิบาย ระดับ และสมาชิกที่เพิ่มด้วย ID) นำรูปหรือคำอธิบายที่ไม่เหมาะสมออก นำสมาชิกออก และปิดก๊วน" },
+      { ready: true, text: "Coin ของก๊วน (มีสมาชิกมากสุดของวัน · เล่นต่อเนื่อง 3 วัน) สมาชิกรับที่เคาน์เตอร์ด้วย QR ในเมนูสแกน QR" },
+      { ready: false, text: "คิดเงินผู้เล่นคนที่ 7–8 ต่อคอร์ท (+50%) อัตโนมัติในแอป เมื่อเจ้าของยืนยันวิธีคิด (ตอนนี้เก็บที่เคาน์เตอร์)" },
+    ] },
     { menu: "เทรนเนอร์", items: [
       { ready: true, text: "เพิ่ม แก้ไข ลบ รูปภาพ แพ็กเกจ ตารางเวลา ค้นหา และแบ่งหน้า" },
       { ready: false, text: "ค่าคอมมิชชันและการจ่ายเงินเทรนเนอร์ (เฉพาะถ้าจ่ายแบบคอมมิชชัน)" },
@@ -78,6 +83,11 @@ export const completionChecklist: Record<Lang, ChecklistGroup[]> = {
       { ready: true, text: "Edit, suspend or reactivate, PDPA consent, credit and its history, packages, coupons and open payments per member" },
       { ready: true, text: "Counter sales of packages and coupons, with a printed receipt" },
       { ready: false, text: "A tool to erase a member's data on PDPA request (handled by hand for now)" },
+    ] },
+    { menu: "Groups", items: [
+      { ready: true, text: "Groups made by members (photo, description, level and members added by ID); remove an unsuitable photo or description, take a member out, close a group" },
+      { ready: true, text: "Group Coins (busiest group of the day · three days in a row) are received at the counter with a QR in Scan QR" },
+      { ready: false, text: "Charge the 7th–8th player on a court (+50%) automatically in the app once the owner confirms how it is counted (collected at the counter for now)" },
     ] },
     { menu: "Trainers", items: [
       { ready: true, text: "Create, edit, delete, photos, packages, schedules, search and pagination" },

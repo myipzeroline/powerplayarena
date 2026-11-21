@@ -33,7 +33,8 @@ export async function POST(req: Request) {
   try {
     await conn.beginTransaction();
     const [rows] = await conn.execute(
-      "SELECT id, owner_user_id ownerUserId, max_players maxPlayers, status, (play_at IS NULL OR play_at > NOW() - INTERVAL 1 HOUR) AS isOpen FROM groups_clubs WHERE id = ? FOR UPDATE",
+      // A standing group takes members while it is active and has places (its last play time does not matter).
+      "SELECT id, owner_user_id ownerUserId, max_players maxPlayers, status, 1 AS isOpen FROM groups_clubs WHERE id = ? FOR UPDATE",
       [input.groupId],
     );
     const group = (rows as GroupLock[])[0];

@@ -98,7 +98,7 @@ test("uploaded photos are served right after upload and optimized for phones", a
   for (const bad of ["..%2F..%2F.env", "../secret.png", "photo.svg", "photo.png.html", "missing-0000.png"]) assert.equal((await get(bad)).status, 404, bad);
   const config = load("next.config.ts").default;
   const rewrites = await config.rewrites();
-  assert.deepEqual(rewrites.fallback, [{ source: "/uploads/trainers/:file", destination: "/media/trainers/:file" }], "only files the server did not see at start fall back to the route");
+  assert.deepEqual(rewrites.fallback, [{ source: "/uploads/trainers/:file", destination: "/media/trainers/:file" }, { source: "/uploads/groups/:file", destination: "/media/groups/:file" }], "only files the server did not see at start fall back to the route");
   assert.deepEqual(config.images.localPatterns, [{ pathname: "/uploads/**", search: "" }], "only uploads are optimized, without query strings");
   const app = readFileSync("components/ppa-app.tsx", "utf8");
   assert.match(app, /function UploadImage/);

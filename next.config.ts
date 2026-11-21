@@ -13,7 +13,14 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     // Photos uploaded after the server started are not in its public/ list: serve them from disk.
-    return { beforeFiles: [], afterFiles: [], fallback: [{ source: "/uploads/trainers/:file", destination: "/media/trainers/:file" }] };
+    return {
+      beforeFiles: [],
+      afterFiles: [],
+      fallback: [
+        { source: "/uploads/trainers/:file", destination: "/media/trainers/:file" },
+        { source: "/uploads/groups/:file", destination: "/media/groups/:file" },
+      ],
+    };
   },
   async headers() {
     return [

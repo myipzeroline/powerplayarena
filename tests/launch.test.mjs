@@ -535,9 +535,12 @@ test("bootstrap tells the app which privacy policy version the member accepted",
   const body = await (await bootstrap({ acceptedAt: "2026-11-01 10:00:00", version: "2026-11-01" }).GET()).json();
   assert.deepEqual(body.consent, { acceptedAt: "2026-11-01 10:00:00", version: "2026-11-01" });
   const [sql, params] = seen.find(([text]) => text.includes("pdpa_version"));
-  assert.match(sql, /SELECT pdpa_accepted_at acceptedAt, pdpa_version version FROM users WHERE id = \? LIMIT 1/);
+  assert.match(sql, /SELECT pdpa_accepted_at acceptedAt, pdpa_version version, guide_version guideVersion FROM users WHERE id = \? LIMIT 1/);
   assert.deepEqual(params, [2]);
-  assert.deepEqual((await (await bootstrap(null).GET()).json()).consent, { acceptedAt: null, version: null });
+  const empty = await (await bootstrap(null).GET()).json();
+  assert.deepEqual(empty.consent, { acceptedAt: null, version: null });
+  assert.equal(empty.guideVersion, null, "a member who never finished the guide sees it on the next open");
+  assert.equal((await (await bootstrap({ acceptedAt: null, version: null, guideVersion: "2026-11-v2" }).GET()).json()).guideVersion, "2026-11-v2");
 });
 
 test("consent columns and site settings are insert-only, with the privacy policy off until reviewed", () => {

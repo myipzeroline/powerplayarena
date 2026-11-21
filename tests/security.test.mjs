@@ -76,7 +76,8 @@ test("QR issuance fails closed without rights and reports database failure separ
   assert.equal(response.status, 200);
   const payload = await response.json();
   assert.match(payload.svg, /<svg/);
-  assert.equal(payload.expiresIn, 30);
+  assert.equal(payload.expiresIn, 25, "a few seconds longer than the screen shows, for a scan at the last second");
+  assert.equal(payload.refreshIn, 20, "the member's screen replaces the QR every 20 seconds (00:20 → 00:00)");
   assert.equal(released, 1);
   const insert = writes.find(([sql]) => sql.startsWith("INSERT"));
   assert.deepEqual(insert[1].slice(0, 3), [7, "member", "12"]);

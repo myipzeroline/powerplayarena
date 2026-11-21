@@ -83,6 +83,8 @@ const member = {
   entitlements: [{ id: 701, entitlementType: "reward", title: "น้ำเปล่า PPA", remainingUses: 1, startsAt: isoIn(-1), endsAt: isoIn(29), status: "active" }],
   visits: [{ id: 1, purpose: "member", title: "Fitness (12 เดือน)", createdAt: isoIn(-1) }, { id: 2, purpose: "coupon", title: "คูปอง Fitness 10 ใบ", createdAt: isoIn(-3) }],
   consent: { acceptedAt: isoIn(-1), version: "2026-11-01" },
+  // The member guide (10 steps) opens by itself only for a member who has not seen this version.
+  guideVersion: "2026-11-v2",
   walletLedger: [{ id: 1, kind: "payment", amount: -1600, coinDelta: 1, pointDelta: 1600, note: ledgerNote, createdAt: isoIn(-10) }, { id: 2, kind: "topup", amount: 2000, coinDelta: 0, pointDelta: 2000, note: null, createdAt: isoIn(-11) }],
 };
 const admin = { id: 1, username: "test-admin", displayName: "ผู้ดูแลระบบทดสอบ", status: "active", roleId: 1, roleCode: "super_admin", roleNameTh: "ผู้ดูแลระบบ", roleNameEn: "Administrator", permissionCodes: [] };
@@ -152,6 +154,31 @@ const rankDetail = {
   standings: [{ userId: 1, name: "Ann", tier: "พอตัว", wins: 1, played: 1, gain: 16 }, { userId: 2, name: "Ben", tier: "พอตัว", wins: 0, played: 1, gain: -16 }],
   awards: [],
 };
+// PPA app analysis V2: Find Your Game sessions of every sport, today's group ranking, a group page.
+const liveGame = (roomId, sportSlug, sportName, sportIcon, roomTitle, levelName, kind, teamSize, capacity, minPlayers, taken, from, extra = {}) => ({ sportSlug, sportName, sportIcon, roomId, roomTitle, roomIcon: sportIcon, kind, levelName, teamSize, capacity, minPlayers, price: kind === "open_run" ? 70 : 100, date: bangkokDay(0), from, to: `${String(Number(from.slice(0, 2)) + 2).padStart(2, "0")}:00`, startsAt: `${bangkokDay(0)} ${from}:00`, day: "today", taken, left: capacity - taken, joinable: true, live: false, mine: false, ...extra });
+const liveFeed = {
+  sports: [{ slug: "badminton", name: "Badminton", icon: "🏸" }, { slug: "basketball", name: "บาสเกตบอล", icon: "🏀" }, { slug: "pickleball", name: "Pickleball", icon: "🥒" }],
+  games: [
+    liveGame(6, "basketball", "บาสเกตบอล", "🏀", "Open Run 3x3", null, "open_run", 3, 18, 15, 16, "18:00"),
+    liveGame(4, "badminton", "Badminton", "🏸", "มือใหม่", "มือใหม่", "buffet", 2, 16, 4, 3, "18:00"),
+    liveGame(8, "pickleball", "Pickleball", "🥒", "มือใหม่", "มือใหม่", "buffet", 2, 12, 4, 8, "20:00"),
+    liveGame(5, "badminton", "Badminton", "🏸", "ฝึกหน้าบ้าน", "ฝึกหน้าบ้าน", "buffet", 2, 16, 4, 12, "16:00", { live: true, joinable: false }),
+  ],
+};
+const groupRanking = {
+  date: bangkokDay(0), sport: { slug: "badminton", name: "Badminton", icon: "🏸" },
+  ranking: [
+    { place: 1, id: 2, name: "Badminton Doubles", levelName: "พอตัว", photoUrl: null, memberCount: 8, mine: true },
+    { place: 2, id: 5, name: "ก๊วนไฟลุก ชื่อยาวสำหรับทดสอบหน้าจอแคบมากๆ", levelName: "แข่งขัน", photoUrl: null, memberCount: 6, mine: false },
+    { place: 3, id: 9, name: "ก๊วนหน้าใหม่ยินดีต้อนรับ", levelName: "มือใหม่", photoUrl: null, memberCount: 5, mine: false },
+  ],
+  claims: [{ entitlementId: 801, title: "🎁 1 Coin · ก๊วน Badminton Doubles", coins: 1, kind: "top_of_day", groupId: 2, groupName: "Badminton Doubles", awardDate: bangkokDay(-1), role: "member", endsAt: isoIn(29) }],
+};
+const groupDetail = {
+  group: { id: 2, name: "Badminton Doubles", levelName: "มือใหม่", description: "ก๊วนสายชิลตีทุกเย็นวันอังคาร-พฤหัส เน้นสนุก ไม่ซีเรียส", photoUrl: null, sportSlug: "badminton", sportName: "แบดมินตัน", sportIcon: "🏸", ownerName: "พลอย", createdAt: isoIn(-30), maxPlayers: 30, memberCount: 3, isOwner: false, joined: true },
+  members: [{ displayName: "พลอย", avatar: "🏸", level: "พอตัว", isOwner: true, isMe: false }, { displayName: user.displayName, avatar: "💪", level: "มือใหม่", isOwner: false, isMe: true }, { displayName: "ตูน", avatar: "", level: "ฝึกหน้าบ้าน", isOwner: false, isMe: false }],
+  bookings: [{ bookingNo: "BK-GROUP-1", title: "🏸 แบดมินตัน · Court A", startsAt: `${bangkokDay(1)} 18:00:00`, endsAt: `${bangkokDay(1)} 20:00:00`, courtName: "Court A", status: "paid" }],
+};
 const hourly = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
 const classProgram = (id, slug, title, service, tab, kind, extra = {}) => ({ id, slug, title, subtitle: null, body: null, icon: { hyrox: "🔥", airfit: "🪂", pilates: "🤸", service: "🧘" }[service], price: 0, service, tab, group: null, subgroup: null, label: null, short: null, kind, sport: service, times: hourly, minutes: 60, capacity: 12, weekdays: [0, 1, 2, 3, 4, 5, 6], schedule: [], couponCategories: [], membershipServices: [], instructors: [], resources: [], resourceLabel: null, minPeople: 0, confirmHours: 2, weeks: 0, simulations: 0, trainerLink: false, trainerMatch: null, timetable: false, sortOrder: id, ...extra });
 const clockAfter = (time, minutes) => { const total = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + minutes; return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`; };
@@ -190,6 +217,14 @@ const adminClassesFixture = (date) => ({
     { id: 2, bookingNo: "BK-CLS-2", classKey: "pilates-group", time: "18:00", status: "paid", amount: 0, userCouponId: null, resource: null, trainerName: null, displayName: "Ben", memberCode: "PPA-0002", phone: null, metadata: JSON.stringify({ package: { kind: "membership", id: 5, title: "แพ็กเกจ Pilates Member" } }), checkedInAt: null, cancelReason: null, taken: 1 },
   ],
 });
+const adminGroupRow = (id, name, extra = {}) => ({ id, name, levelName: "พอตัว", description: "ก๊วนสายชิลตีทุกเย็นวันอังคาร-พฤหัส เน้นสนุก ไม่ซีเรียส ข้อความยาวสำหรับทดสอบการตัดบรรทัดในหน้าหลังบ้าน", photoUrl: null, status: "active", createdAt: "2026-11-01 18:00", sportSlug: "badminton", sportName: "แบดมินตัน", sportIcon: "🏸", ownerUserId: 9, ownerName: "พลอย", ownerCode: "PPA-B0000009", members: 8, awards: 2, unclaimed: 3, ...extra });
+const adminGroupsFixture = { groups: [adminGroupRow(2, "ก๊วนพี่น้องแบด"), adminGroupRow(5, "ก๊วนไฟลุก ชื่อยาวสำหรับทดสอบหน้าจอแคบมากๆ", { unclaimed: 0, description: null }), adminGroupRow(7, "ก๊วนที่ปิดแล้ว", { status: "archived", unclaimed: 0 })], sports: [{ slug: "badminton", name: "แบดมินตัน", icon: "🏸" }, { slug: "pickleball", name: "พิคเคิลบอล", icon: "🥒" }], totals: { active: 2, withPhoto: 0, unclaimedCoins: 5 } };
+const adminGroupDetail = {
+  group: adminGroupRow(2, "ก๊วนพี่น้องแบด"),
+  members: [{ userId: 9, displayName: "พลอย", memberCode: "PPA-B0000009", status: "active", joinedAt: "2026-11-01 18:00" }, { userId: 11, displayName: "ตูน", memberCode: "PPA-B0000001", status: "active", joinedAt: "2026-11-02 18:00" }],
+  awards: [{ kind: "top_of_day", awardDate: "2026-11-18", coinsOwner: 2, coinsMember: 1, members: 8, createdAt: "2026-11-19 00:10" }],
+  claims: [{ id: 801, displayName: "ตูน", memberCode: "PPA-B0000001", coins: 1, kind: "top_of_day", awardDate: "2026-11-18", status: "active", expired: 0, endsAt: "2026-12-19", updatedAt: "2026-11-19 00:10" }, { id: 802, displayName: "พลอย", memberCode: "PPA-B0000009", coins: 2, kind: "top_of_day", awardDate: "2026-11-18", status: "used", expired: 0, endsAt: "2026-12-19", updatedAt: "2026-11-19 18:30" }],
+};
 const adminPromotionsFixture = {
   week: { key: "2026-11-09", lastDay: "2026-11-15" },
   deals: [
@@ -321,6 +356,10 @@ try {
   const claimRequests = [];
   let emptyTimetable = false;
   const verifyRequests = [];
+  const groupRequests = [];
+  const guideRequests = [];
+  const qrRequests = [];
+  let guideDue = false;
   const nativeDialogs = [];
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -401,7 +440,7 @@ try {
     }
     if (url.pathname === "/api/courts/availability" && availabilityDelayMs) await new Promise((resolve) => setTimeout(resolve, availabilityDelayMs));
     if (url.pathname === "/api/bootstrap" && bootstrapDelayMs) await new Promise((resolve) => setTimeout(resolve, bootstrapDelayMs));
-    if (url.pathname === "/api/bootstrap") return failBootstrap ? route.fulfill({ status: 503, json: { message: "Service unavailable" } }) : route.fulfill({ json: { ...(emptyMember ? { ...member, bookings: [], memberships: [] } : member), ...(consentDue ? { consent: { acceptedAt: null, version: null } } : {}) } });
+    if (url.pathname === "/api/bootstrap") return failBootstrap ? route.fulfill({ status: 503, json: { message: "Service unavailable" } }) : route.fulfill({ json: { ...(emptyMember ? { ...member, bookings: [], memberships: [] } : member), ...(consentDue ? { consent: { acceptedAt: null, version: null } } : {}), ...(guideDue ? { guideVersion: null } : {}) } });
     if ((url.pathname === "/api/payments" || url.pathname === "/api/coupons/buy") && route.request().method() === "POST") {
       const input = route.request().postDataJSON();
       const item = input.contentId ? packageCatalog.find((row) => row.id === input.contentId) : input.couponId ? couponStore.find((row) => row.id === input.couponId) : null;
@@ -440,6 +479,21 @@ try {
     }
     if (url.pathname === "/api/screen-programs") return route.fulfill({ json: { programs: screenPrograms } });
     if (url.pathname === "/api/rank") return route.fulfill({ json: rankView });
+    if (url.pathname === "/api/rank/live") return route.fulfill({ json: liveFeed });
+    if (url.pathname === "/api/groups/ranking") return route.fulfill({ json: groupRanking });
+    if (url.pathname === "/api/groups/detail") return route.fulfill({ json: groupDetail });
+    if (url.pathname === "/api/members/lookup") {
+      const code = String(url.searchParams.get("code") || "").toUpperCase();
+      return code.includes("B0000001") ? route.fulfill({ json: { member: { memberCode: "PPA-B0000001", displayName: "ตูน", avatar: "🏸", level: "พอตัว" } } }) : route.fulfill({ status: 404, json: { message: "ไม่พบ ID สมาชิกนี้" } });
+    }
+    if (url.pathname === "/api/groups" && route.request().method() === "POST") {
+      groupRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { ok: true, groupId: 2, added: (route.request().postDataJSON().memberCodes || []).length } });
+    }
+    if (url.pathname === "/api/guide" && route.request().method() === "POST") {
+      guideRequests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    }
     if (url.pathname === "/api/rank/session") return route.fulfill({ json: rankDetail });
     if (url.pathname === "/api/rank/join" && route.request().method() === "POST") {
       rankRequests.push(route.request().postDataJSON());
@@ -471,8 +525,11 @@ try {
     if (url.pathname === "/api/admin/sports") return route.fulfill({ json: { sports: adminSports } });
     if (url.pathname === "/api/admin/classes") return route.fulfill({ json: adminClassesFixture(url.searchParams.get("date") || bangkokDay(0)) });
     if (url.pathname === "/api/admin/promotions") return route.fulfill({ json: adminPromotionsFixture });
+    if (url.pathname === "/api/admin/groups" && url.searchParams.has("id")) return route.fulfill({ json: adminGroupDetail });
+    if (url.pathname === "/api/admin/groups") return route.fulfill({ json: adminGroupsFixture });
     if (url.pathname === "/api/admin/ppa-members") return route.fulfill({ json: adminPpaMembers });
     if (url.pathname === "/api/qr") {
+      qrRequests.push(Object.fromEntries(url.searchParams));
       if (qrMode === "success") return route.fulfill({ json: { svg: fixtureQrSvg, title: "PPA", expiresIn: 30 } });
       return route.fulfill({ status: qrMode === "failure" ? 503 : 404, json: { message: "QR unavailable" } });
     }
@@ -481,11 +538,11 @@ try {
   const viewports = [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }, { width: 844, height: 390 }];
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
-    for (const screen of ["home", "sports", "courts", "courts-rank", "courts-groups", "mybooking", "trainer", "profile", "scan", "plans", "swim", "mycoupons", "coupon", "groups", "gymnos", "wallet", "reward", "help", "visits", "livetv", "hyrox", "airfit", "pilates", "pilates-rent", "svcclass", "classschedule", "promotion", "memverify", "mystatus", "buyhistory"]) {
-      const entryScreen = { courts: "sports", "courts-rank": "sports", "courts-groups": "sports", reward: "home", visits: "membership", mystatus: "home", buyhistory: "wallet", swim: "gymnos", "pilates-rent": "pilates", svcclass: "gymnos", memverify: "promotion" }[screen] || screen;
+    for (const screen of ["home", "sports", "courts", "courts-rank", "courts-groups", "group-create", "mybooking", "trainer", "profile", "scan", "plans", "swim", "mycoupons", "coupon", "groups", "gymnos", "wallet", "reward", "help", "visits", "livetv", "hyrox", "airfit", "pilates", "pilates-rent", "svcclass", "classschedule", "promotion", "memverify", "mystatus", "buyhistory"]) {
+      const entryScreen = { courts: "sports", "courts-rank": "sports", "courts-groups": "sports", "group-create": "sports", reward: "home", visits: "membership", mystatus: "home", buyhistory: "wallet", swim: "gymnos", "pilates-rent": "pilates", svcclass: "gymnos", memverify: "promotion" }[screen] || screen;
       await page.goto(`${base}/__responsive__/member?screen=${entryScreen}`);
       await page.locator(".phone > .content").waitFor();
-      if (screen.startsWith("courts")) await page.locator('.prototype-list button').first().click();
+      if (screen.startsWith("courts") || screen === "group-create") await page.locator('.prototype-list button').first().click();
       if (screen === "courts-rank") {
         await page.getByRole("tab", { name: "Buffet Rank", exact: true }).click();
         await page.locator(".rank-room").first().waitFor();
@@ -517,11 +574,57 @@ try {
         }
       }
       if (screen === "courts-groups") {
+        // PPA app analysis V2, item 2: create + ranking, my groups, the club's groups, the five rules;
+        // the ranking is its own page (no stray "1. Ppa" box) with "🎁 รับ Coin".
         await page.getByRole("tab", { name: "ก๊วน", exact: true }).click();
         await page.locator(".group-rules").waitFor();
-        assert.equal(await page.locator(".group-rules li").count(), 3, "the three group rules");
+        assert.equal(await page.locator(".group-rules li").count(), 5, "the five group rules");
+        assert.equal(await page.locator(".group-row").count(), 2, "my badminton group and the club's other one");
+        assert.equal(await page.locator(".sport-groups .group-ranking").count(), 0, "no ranking box inside the tab");
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/groups-tab-390.png`, fullPage: true });
         await page.getByRole("button", { name: /อันดับก๊วน/ }).click();
         await page.locator(".group-ranking li").first().waitFor();
+        assert.equal(await page.locator(".group-ranking li").count(), 3, "today's top three");
+        assert.match(await page.locator(".group-ranking li.first").innerText(), /⭐[\s\S]*Badminton Doubles[\s\S]*8 สมาชิก[\s\S]*รับ Coin/);
+        assert.match(await page.locator(".coin-claims").innerText(), /Coin รอรับของคุณ[\s\S]*\+1 Coin/);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/group-ranking-390.png`, fullPage: true });
+        if (viewport.width === 390) {
+          await page.locator(".coin-claim .primary").click();
+          await page.locator(".qr-pass").waitFor();
+          assert.match(await page.locator(".qr-pass-head").innerText(), /รับ 1 Coin · ก๊วน Badminton Doubles[\s\S]*ยื่น QR นี้ให้เจ้าหน้าที่หน้าคลับเพื่อรับ Coin/);
+          await page.getByRole("button", { name: "ย้อนกลับ" }).first().click();
+          await page.locator(".group-ranking li").first().waitFor();
+          await page.locator(".group-rank-open").first().click();
+          await page.locator(".group-hero").waitFor();
+          assert.match(await page.locator(".group-hero").innerText(), /Badminton Doubles[\s\S]*มือใหม่[\s\S]*ผู้จัดก๊วน พลอย/);
+          assert.equal(await page.locator(".group-detail-page .group-member-list li").count(), 3);
+          assert.match(await page.locator(".group-bookings").innerText(), /นัดเล่นของก๊วน[\s\S]*Court A[\s\S]*18:00–20:00/);
+          assert.equal(await page.getByRole("button", { name: "ออกจากก๊วน", exact: true }).count(), 1, "a member can leave");
+          await page.screenshot({ path: `${outDir}/group-detail-390.png`, fullPage: true });
+        }
+      }
+      if (screen === "group-create") {
+        await page.getByRole("tab", { name: "ก๊วน", exact: true }).click();
+        await page.getByRole("button", { name: /สร้างกลุ่มก๊วน/ }).click();
+        await page.locator(".group-create-page").waitFor();
+        assert.equal(await page.locator(".level-buttons button").count(), 4, "four level buttons");
+        assert.equal(await page.locator('.group-create-page input[type="datetime-local"], .group-create-page select').count(), 0, "no play time and no dropdown");
+        await page.getByLabel("ชื่อกลุ่ม").fill("ก๊วนพี่น้องแบด");
+        await page.getByLabel("คำอธิบายกลุ่ม").fill("ตีทุกเย็นวันอังคาร");
+        await page.locator(".level-buttons button").nth(2).click();
+        await page.getByLabel("ID สมาชิก").fill("ppa-x");
+        await page.getByRole("button", { name: "เพิ่ม", exact: true }).click();
+        await page.locator(".member-id-field .field-error").filter({ hasText: "ไม่พบ ID สมาชิกนี้" }).waitFor();
+        await page.getByLabel("ID สมาชิก").fill("b0000001");
+        await page.getByRole("button", { name: "เพิ่ม", exact: true }).click();
+        await page.locator(".group-member-list li").nth(1).filter({ hasText: "ตูน" }).waitFor();
+        assert.match(await page.locator(".section-label").filter({ hasText: "สมาชิก" }).innerText(), /สมาชิก \(2 คน\)/);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/group-create-390.png`, fullPage: true });
+        if (viewport.width === 390) {
+          await page.getByRole("button", { name: "สร้างกลุ่ม", exact: true }).click();
+          await page.locator(".group-hero").waitFor();
+          assert.deepEqual(groupRequests.at(-1), { sportSlug: "badminton", name: "ก๊วนพี่น้องแบด", levelName: "พอตัว", description: "ตีทุกเย็นวันอังคาร", memberCodes: ["PPA-B0000001"] });
+        }
       }
       if (screen === "livetv") {
         await page.locator(".screen-row").first().waitFor();
@@ -673,6 +776,23 @@ try {
         assert.equal(await page.locator(".visit-row").count(), 2, "Visit history rows");
       }
       if (["mybooking", "profile", "scan"].includes(screen)) await page.locator('.tabbar button').nth({ mybooking: 3, profile: 4, scan: 2 }[screen]).click();
+      if (screen === "scan") {
+        // PPA app analysis V2, item 5: Member / Coupon tabs; no package yet, so it opens on the coupons.
+        await page.locator(".scan-page").waitFor();
+        assert.equal(await page.getByRole("tab", { name: /^คูปอง/ }).getAttribute("aria-selected"), "true");
+        assert.equal(await page.locator(".scan-right").count(), 2, "one row per coupon with uses left");
+        assert.match(await page.locator(".scan-right").first().innerText(), /คูปอง Fitness 10 ใบ[\s\S]*เหลือ 7 ใบ · หมดอายุ/);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/scan-coupons-390.png`, fullPage: true });
+        await page.getByRole("tab", { name: "เมมเบอร์", exact: true }).click();
+        assert.match(await page.locator(".scan-empty").innerText(), /ยังไม่มีแพ็กเกจที่ใช้งานได้[\s\S]*ซื้อแพ็กเกจ[\s\S]*ใช้คูปอง \(2\)/);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/scan-member-empty-390.png`, fullPage: true });
+      }
+      if (screen === "groups") {
+        await page.locator(".fyg-card").first().waitFor();
+        assert.equal(await page.locator(".fyg-card").count(), 4, "every session open now or being played");
+        assert.equal(await page.locator(".group-row").count(), 2, "the member's own groups");
+        assert.ok(await page.locator(".fyg-sport-links button").count() >= 3, "groups of each sport");
+      }
       if (screen === "home") {
         await page.getByRole('heading', { name: 'PPA Sport Complex', exact: true }).waitFor();
         for (const selector of ['.member-card', '.home-carousel', '.live-banner', '.fyg-row', '.quick-booking-row', '.gymnos-banner', '.svc-grid', '.stat-row']) assert.ok(await page.locator(selector).count(), 'Original home section is present: ' + selector);
@@ -680,31 +800,60 @@ try {
         assert.equal(await page.getByText('Premium Member', { exact: true }).count(), 0, 'Inactive members must not be labeled premium');
       }
       if (screen === "plans") {
-        // Package (TIME and MONTHLY) and Coupon tabs, with every Extra panel open, must fit the viewport.
-        for (const tab of ["Coupon", "Package"]) {
+        // PPA app analysis V2, item 1: เลือกแพ็กเกจ with Monthly · Time · Coupon · ต่ออายุ, the 12-month hero
+        // card, coupon cards with a green [+] and the usage info. Every Extra open must still fit.
+        await page.locator(".choose-page").waitFor();
+        assert.equal(await page.locator(".choose-page .top h1").innerText(), "เลือกแพ็กเกจ");
+        assert.deepEqual(await page.getByRole("tab").allInnerTexts(), ["Monthly", "Time", "Coupon", "ต่ออายุ"]);
+        assert.match(await page.locator(".plan-card").innerText(), /Fitness \(12 เดือน\)[\s\S]*คุ้มสุด[\s\S]*19,200 ฿[\s\S]*เฉลี่ย 1,600 ฿ \/ เดือน[\s\S]*เข้าใช้ไม่จำกัดตลอด 12 เดือน[\s\S]*เลือกแพ็กเกจนี้/);
+        for (const tab of ["Monthly", "Time", "Coupon"]) {
           await page.getByRole("tab", { name: tab, exact: true }).click();
           for (const toggle of await page.locator(".extra-toggle").all()) await toggle.click();
           const contentOverflow = await page.locator(".content").evaluate((node) => node.scrollWidth - node.clientWidth);
           assert.ok(contentOverflow <= 1, `plans ${tab} ${viewport.width}: ${contentOverflow}`);
           if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-${tab.toLowerCase()}-390.png`, fullPage: true });
+          if (tab === "Time") assert.deepEqual(await page.locator(".plans-label").allInnerTexts(), ["TIME · รายครั้ง (FITNESS)"]);
         }
-        assert.deepEqual(await page.locator(".plans-label").allInnerTexts(), ["TIME · รายครั้ง", "MONTHLY · รายเดือน"]);
-        assert.match(await page.locator(".pkg-row").filter({ hasText: "Fitness (12 เดือน)" }).innerText(), /คุ้มสุด/, "the 12-month plan is a row with its badge");
+        assert.equal(await page.locator(".coupon-pack .cp-add").count(), 2, "a green [+] on every coupon pack");
+        assert.match(await page.locator(".coupon-pack").first().innerText(), /10[\s\S]*10 ใบ \/ 2 เดือน[\s\S]*1,600 ฿ · เฉลี่ย 160 ฿\/วัน/);
+        assert.match(await page.locator(".coupon-pack").nth(1).innerText(), /BEST SELLER[\s\S]*120 ใบ \/ 1 ปี/);
         assert.ok(await page.locator(".extra-row").filter({ hasText: "Fitness + Swim" }).count(), "Extra lists the Fitness + Swim bundle");
-        assert.equal(await page.locator(".pkg-row").filter({ hasText: "Swim 1 เดือน" }).count(), 0, "Swim packages stay on the Swim page");
-        await page.locator(".renew-link").click();
+        await page.getByRole("button", { name: "ข้อมูลการใช้งาน", exact: true }).click();
+        const info = page.getByRole("dialog", { name: "ข้อมูลการใช้งานคูปอง" });
+        await info.waitFor();
+        assert.match(await info.innerText(), /แชร์ได้ 1 ใบต่อเพื่อน 1 คน[\s\S]*10 ใบ 2 เดือน · 120 ใบ 1 ปี[\s\S]*500 ฿ ต่อ 1 เดือน/);
+        const infoBox = await info.locator(".coupon-info-sheet").boundingBox();
+        assert.ok(infoBox.x >= 0 && infoBox.x + infoBox.width <= viewport.width + 1, `usage info fits ${viewport.width}`);
+        if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-coupon-info-390.png` });
+        await info.getByRole("button", { name: "เข้าใจแล้ว", exact: true }).click();
+        await page.getByRole("tab", { name: "ต่ออายุ", exact: true }).click();
         await page.locator(".renew-card").waitFor();
         const renewOverflow = await page.locator(".content").evaluate((node) => node.scrollWidth - node.clientWidth);
         assert.ok(renewOverflow <= 1, `plans renew ${viewport.width}: ${renewOverflow}`);
-        await page.getByRole("tab", { name: "คูปอง", exact: true }).click();
+        await page.locator(".renew-tabs").getByRole("tab", { name: "คูปอง", exact: true }).click();
         await page.locator(".renew-card.coupon").waitFor();
         if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-renew-390.png`, fullPage: true });
-        await page.locator(".renew-back").click();
       }
       if (screen === "home") {
-        assert.ok(await page.locator(".fyg-live-pill").count(), "LIVE badge shows while slots are open");
-        assert.equal(await page.locator(".fyg-row .fyg-slot:not(.create)").count(), 4, "Find Your Game shows up to 4 open slots and hides full groups");
-        assert.match(await page.locator(".fyg-slot .fyg-need").first().innerText(), /ขาดอีก \d+ คน/);
+        // PPA app analysis V2, item 4: the club's Buffet Rank / Open Run sessions of every sport.
+        await page.locator(".fyg-row .fyg-slot").first().waitFor();
+        assert.ok(await page.locator(".fyg-live-pill").count(), "LIVE while a session is open or being played");
+        assert.equal(await page.locator(".fyg-row .fyg-slot").count(), 4, "one card per session of the live feed");
+        assert.match(await page.locator(".fyg-row .fyg-slot").first().innerText(), /(Badminton|แบดมินตัน) · ฝึกหน้าบ้าน[\s\S]*กำลังเล่นอยู่ · 12 คน/, "the session being played comes first");
+        const fyg = await page.locator(".fyg-row").innerText();
+        assert.match(fyg, /บาสเกตบอล · Open Run 3x3[\s\S]*เหลือ 2 ที่เท่านั้น/);
+        assert.match(fyg, /(Badminton|แบดมินตัน) · มือใหม่[\s\S]*ขาดคู่ตีเบิ้ลอีก 1 คน/);
+        assert.match(fyg, /(Pickleball|พิคเคิลบอล) · มือใหม่[\s\S]*เปิดรับเพิ่มอีก 4 คน/);
+        assert.doesNotMatch(fyg, /สร้างก๊วน/, "Find Your Game is not the member group finder");
+        if (viewport.width === 390) {
+          await page.locator(".fyg-row .fyg-slot").filter({ hasText: /(Badminton|แบดมินตัน) · มือใหม่/ }).click();
+          await page.locator(".rank-room.focused").waitFor();
+          assert.match(await page.locator(".rank-room.focused").innerText(), /มือใหม่[\s\S]*เหลือ 7 \/ 16 ที่/, "the card opens its room on the sport's Buffet Rank tab");
+          assert.equal(await page.getByRole("tab", { name: "Buffet Rank", exact: true }).getAttribute("aria-selected"), "true");
+          await page.screenshot({ path: `${outDir}/fyg-to-rank-390.png` });
+          await page.goto(`${base}/__responsive__/member?screen=home`);
+          await page.locator(".fyg-row .fyg-slot").first().waitFor();
+        }
       }
       if (screen === "mycoupons") {
         assert.deepEqual(await page.locator(".cp-card").first().locator(".cp-stats b").allInnerTexts(), ["10", "3", "7"], "Total / used / left");
@@ -770,7 +919,7 @@ try {
       }
       results.push({ area: "member", screen, viewport, metrics });
     }
-    for (const tab of ["dashboard", "members", "bookings", "rank", "classes", "promotions", "bigscreen", "staff", "roles", "reports", "trainers", "content", "coupons", "audit", "security", "system", "analysis", "scanner"]) {
+    for (const tab of ["dashboard", "members", "bookings", "rank", "classes", "promotions", "groups", "bigscreen", "staff", "roles", "reports", "trainers", "content", "coupons", "audit", "security", "system", "analysis", "scanner"]) {
       await page.goto(`${base}/__responsive__/admin?tab=${tab}`);
       await page.locator(".admin-main").waitFor();
       await page.evaluate(() => document.fonts.ready);
@@ -792,6 +941,26 @@ try {
           await page.getByRole("button", { name: "แก้ไข", exact: true }).first().click();
           await page.getByLabel("รับต่อรอบ (คน)").waitFor();
           await page.getByRole("button", { name: "ยกเลิก", exact: true }).last().click();
+        }
+      }
+      if (tab === "groups") {
+        // Back office · Groups (ก๊วน): what members created, moderation and the group Coins at the counter.
+        await page.locator(".admin-group-cards article").first().waitFor();
+        assert.equal(await page.locator(".admin-group-cards article").count(), 3);
+        assert.match(await page.locator(".admin-group-totals").innerText(), /ก๊วนที่เปิดอยู่[\s\S]*2[\s\S]*Coin รอรับที่เคาน์เตอร์[\s\S]*5/);
+        if ([390, 1440].includes(viewport.width)) {
+          await page.locator(".admin-group-cards article").first().getByRole("button", { name: "ดูรายละเอียด", exact: true }).click();
+          const detail = page.getByRole("dialog", { name: "🏸 ก๊วนพี่น้องแบด" });
+          await detail.waitFor();
+          assert.match(await detail.innerText(), /พลอย · PPA-B0000009[\s\S]*ตูน[\s\S]*มีสมาชิกมากสุดของวัน · 2026-11-18[\s\S]*รอรับ[\s\S]*รับแล้ว/);
+          const box = await detail.locator(".admin-modal").boundingBox();
+          assert.ok(box.x >= 0 && box.x + box.width <= viewport.width + 1, `group detail fits ${viewport.width}`);
+          await page.screenshot({ path: `${outDir}/admin-groups-${viewport.width}.png` });
+          await detail.getByRole("button", { name: "ปิดก๊วน", exact: true }).click();
+          const archive = page.getByRole("alertdialog", { name: "ปิดก๊วนนี้?" });
+          await archive.waitFor();
+          await archive.getByRole("button", { name: "กลับ", exact: true }).click();
+          await detail.getByRole("button", { name: "ปิด", exact: true }).click();
         }
       }
       if (tab === "promotions") {
@@ -1114,7 +1283,10 @@ try {
   assert.equal(await page.getByRole('button', { name: 'เล่นสไลด์', exact: true }).count(), 0, 'Reduced motion disables autoplay');
   await page.goto(`${base}/__responsive__/member?screen=home`);
   await page.locator('.tabbar button').nth(2).click();
-  await page.locator('.qr-error-state').filter({ hasText: 'ไม่พบแพ็กเกจสมาชิก' }).waitFor();
+  await page.locator('.scan-right').first().click();
+  await page.locator('.qr-pass').waitFor();
+  await page.locator('.qr-error-state').filter({ hasText: 'รายการนี้ไม่มีสิทธิ์ที่ใช้งานได้' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'ซื้อแพ็กเกจ/คูปอง', exact: true }).count(), 1, "a way to buy from the error");
   qrMode = "failure";
   await page.getByRole('button', { name: 'ลองใหม่', exact: true }).click();
   await page.locator('.qr-error-state').filter({ hasText: 'เชื่อมต่อบริการ QR ไม่สำเร็จ' }).waitFor();
@@ -1123,7 +1295,17 @@ try {
   await page.locator('.qr-svg').waitFor();
   await page.waitForFunction(() => document.querySelector('.qr-svg')?.naturalWidth > 0);
   assert.equal(await page.locator('.qr-error-state').count(), 0);
+  // The dynamic QR: 00:20 → 00:00 with a bar, then a new QR is fetched by itself.
+  assert.match(await page.locator('.qr-refresh b').innerText(), /^00:(1\d|20)$/);
+  assert.equal(await page.locator('.qr-bar[role="progressbar"]').count(), 1);
+  const qrBefore = qrRequests.length;
+  assert.deepEqual(qrRequests.at(-1), { purpose: "coupon", couponId: "401" }, "the coupon's own QR");
+  await page.waitForFunction(() => document.querySelector('.qr-refresh b')?.textContent === '00:16', null, { timeout: 8000 });
+  assert.match(await page.locator('.qr-pass-head').innerText(), /คูปอง Fitness 10 ใบ[\s\S]*เหลือ 7 ใบ/);
   await page.screenshot({ path: `${outDir}/qr-retry-success.png` });
+  assert.equal(qrRequests.length, qrBefore, "no new QR before the countdown ends");
+  await page.waitForFunction(() => document.querySelector('.qr-refresh b')?.textContent?.startsWith('00:') && Number(document.querySelector('.qr-refresh b').textContent.slice(3)) >= 18, null, { timeout: 25000 });
+  assert.ok(qrRequests.length > qrBefore, "at 00:00 a new QR replaces the old one by itself");
   qrMode = "missing";
   // PDPA consent appears only while the published policy version is not accepted, and fits small screens.
   // (Earlier checks replaced the content fixture; the settings stay for the translated-screen pass.)
@@ -1149,6 +1331,62 @@ try {
     assert.equal(consentRequests.at(-1).version, "2026-11-01");
     consentDue = false;
   }
+  // PPA app analysis V2, item 3: the 10-step guide (orange, emoji, dots) opens by itself for a member who
+  // has not seen this version, teaches the swipe-left gesture, and is saved as seen when finished.
+  for (const viewport of [viewports[0], viewports[1], viewports[6]]) {
+    await page.setViewportSize(viewport);
+    guideDue = true;
+    await page.goto(`${base}/__responsive__/member?screen=home`);
+    await page.getByRole("dialog", { name: "ยินดีต้อนรับสู่ PPA!" }).waitFor();
+    assert.equal(await page.locator(".tut-step").innerText(), "1/10");
+    assert.equal(await page.locator(".tut-dots li").count(), 10, "ten progress dots");
+    assert.equal(await page.locator(".tut-dots li.on").count(), 1);
+    await page.getByRole("button", { name: "ถัดไป ›", exact: true }).click();
+    await page.locator(".member-card.tut-hi").waitFor();
+    for (const selector of [".tut-card", ".tut-btns"]) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width + 1 && box.y >= 0 && box.y + box.height <= viewport.height + 1, `guide ${selector} fits ${viewport.width}x${viewport.height}: ${JSON.stringify(box)}`);
+    }
+    if (viewport.width === 390) await page.screenshot({ path: `${outDir}/guide-step2-390.png` });
+    for (let step = 2; step < 8; step++) await page.getByRole("button", { name: "ถัดไป ›", exact: true }).click();
+    assert.equal(await page.locator(".tut-step").innerText(), "8/10");
+    assert.equal(await page.getByRole("button", { name: "ลองปัดซ้ายดูสิ 👈", exact: true }).count(), 1);
+    if (viewport.width === 390) await page.screenshot({ path: `${outDir}/guide-swipe-390.png` });
+    const card = await page.locator(".tut-card").boundingBox();
+    await page.mouse.move(card.x + card.width * 0.85, card.y + card.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(card.x + card.width * 0.2, card.y + card.height / 2 - 25, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector(".tut-step")?.textContent === "9/10");
+    await page.locator("#tabbar.tut-hi").waitFor();
+    await page.getByRole("button", { name: "ถัดไป ›", exact: true }).click();
+    await page.getByRole("button", { name: "เริ่มใช้งาน 🚀", exact: true }).click();
+    await page.locator(".tut-overlay").waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("พร้อมใช้งานแล้ว"));
+    assert.deepEqual(guideRequests.at(-1), { version: "2026-11-v2" });
+    guideDue = false;
+  }
+  // Profile › คู่มือการใช้งาน opens it again at any time (on the home screen, where it points).
+  await page.goto(`${base}/__responsive__/member?screen=home`);
+  await page.locator(".tabbar button").nth(4).click();
+  await page.getByRole("button", { name: /คู่มือการใช้งาน/ }).click();
+  await page.getByRole("dialog", { name: "ยินดีต้อนรับสู่ PPA!" }).waitFor();
+  assert.ok(await page.locator(".home-page").count(), "the guide runs on the home screen");
+  const guidesBefore = guideRequests.length;
+  await page.getByRole("button", { name: "ข้าม", exact: true }).click();
+  await page.locator(".tut-overlay").waitFor({ state: "detached" });
+  assert.equal(guideRequests.length, guidesBefore, "already seen: nothing to save again");
+  // Swipe left goes back one page (here: a sport page back to the list it came from).
+  await page.goto(`${base}/__responsive__/member?screen=sports`);
+  await page.locator(".prototype-list button").first().click();
+  await page.locator(".sport-page").waitFor();
+  const swipe = async () => {
+    const area = await page.locator(".phone > .content").boundingBox();
+    await page.dispatchEvent(".sport-open", "touchstart", { touches: [{ identifier: 1, clientX: area.x + area.width * 0.8, clientY: area.y + 120 }], changedTouches: [{ identifier: 1, clientX: area.x + area.width * 0.8, clientY: area.y + 120 }] });
+    await page.dispatchEvent(".sport-open", "touchend", { touches: [], changedTouches: [{ identifier: 1, clientX: area.x + area.width * 0.15, clientY: area.y + 150 }] });
+  };
+  await swipe();
+  await page.locator(".home-page").waitFor();
   // A redeemed reward opens its QR even when reloading the member data fails right after
   // (an error there used to hide the QR and invite a second redemption).
   await page.setViewportSize(viewports[1]);
@@ -1157,7 +1395,7 @@ try {
   failBootstrap = true;
   await page.locator(".coin-reward-list").last().locator("button").first().click();
   await page.getByRole("dialog", { name: "แลกรางวัลนี้?" }).getByRole("button", { name: "แลกรางวัล", exact: true }).click();
-  await page.locator(".scan-title").waitFor({ timeout: 5000 });
+  await page.locator(".qr-pass").waitFor({ timeout: 5000 });
   failBootstrap = false;
   assert.deepEqual(rewardRequests.map((input) => input.contentId), [501], "one redemption for the reward tapped");
   // Court booking paid by PromptPay: the deadline is shown while the court is held; once it lapses
@@ -1438,7 +1676,7 @@ try {
   const contentBeforePayment = member.contentItems;
   member.contentItems = [...packageCatalog, ...launchContent];
   await page.goto(`${base}/__responsive__/member?screen=plans`);
-  await page.locator(".pkg-row").filter({ hasText: "Fitness (12 เดือน)" }).click();
+  await page.locator(".plan-card-cta").click();
   // แก้ 6: the credit (2,000 ฿) cannot pay 19,200 ฿, so the price opens "สแกนชำระเงิน" at once.
   await page.locator(".pay-scan").waitFor();
   assert.equal(await page.locator(".pay-page").count(), 0, "no method screen");
@@ -1448,6 +1686,7 @@ try {
   await page.screenshot({ path: `${outDir}/payment-qr-390.png` });
   // A price the credit covers: the member chooses how to pay, credit first.
   await page.goto(`${base}/__responsive__/member?screen=plans`);
+  await page.getByRole("tab", { name: "Time", exact: true }).click();
   await page.locator(".pkg-row").filter({ hasText: "1 สัปดาห์" }).first().click();
   await page.locator(".pay-page").waitFor();
   const walletOption = page.locator(".pay-option").filter({ hasText: "จ่ายด้วยเครดิตในแอป" });

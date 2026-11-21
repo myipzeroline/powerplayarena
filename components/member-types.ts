@@ -20,6 +20,8 @@ export type Booking = {
   starts_at?: string;
   amount: number;
   status: string;
+  // The booked sport (Quick Booking puts the sports booked most often first).
+  sportSlug?: string | null;
 };
 export type Coupon = {
   id: number;
@@ -58,7 +60,7 @@ export type Trainer = {
 };
 export type TrainerPackage = { title: string; text: string; price: number };
 export type TrainerScheduleDay = { day: string; date?: string; slots: { time: string; status: "available" | "full" | "off" }[] };
-// Find Your Game slot (lib/groups.ts GroupRow).
+// A group (ก๊วน) of the club (lib/groups.ts GroupRow).
 export type Group = {
   id: number;
   name: string;
@@ -67,6 +69,7 @@ export type Group = {
   sportSlug?: string;
   sportIcon?: string;
   description?: string | null;
+  photoUrl?: string | null;
   maxPlayers: number;
   memberCount: number;
   playAt?: string | null;
@@ -120,6 +123,8 @@ export type Bootstrap = {
   skillTiers?: { name: string; min: number }[];
   // Promotion: the weekly discount this member claimed (lib/promotions.ts), shown on prices.
   weeklyDiscount?: { slug: string; title: string; percent: number; scope: string[]; until: string } | null;
+  // The member guide version finished or skipped (components/member-guide.tsx GUIDE_VERSION).
+  guideVersion?: string | null;
 };
 // Recorded when staff scan the member's QR (admin QR verify).
 export type Visit = { id: number; purpose: string; title: string | null; createdAt: string };

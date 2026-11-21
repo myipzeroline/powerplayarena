@@ -572,9 +572,17 @@ test("group Coins: the busiest group of each sport, and three days in a row, pai
     return undefined;
   });
   const notices = await awardGroupCoins(conn, "2026-11-13");
-  const coins = conn.statements.filter(([sql]) => sql.startsWith("UPDATE wallet_accounts SET coin_balance")).map(([, params]) => params);
-  assert.deepEqual(coins, [[2, 9], [1, 10], [1, 11], [3, 9], [2, 10], [2, 11]], "owner 2 / members 1, then owner 3 / members 2");
+  // PPA app analysis V2, item 2: the Coins are received at the counter ("🎁 รับ Coin" shows a QR), so the
+  // job writes a one-use claim per member and credits nothing itself.
+  assert.equal(conn.statements.some(([sql]) => sql.startsWith("UPDATE wallet_accounts")), false, "nothing is credited before staff scan the claim");
+  const claims = conn.statements.filter(([sql]) => sql.startsWith("INSERT INTO user_entitlements"));
+  assert.ok(claims.every(([sql]) => /'group_coin', \?, 1, DATE_ADD\(NOW\(\), INTERVAL 30 DAY\)/.test(sql)), "one use, 30 days");
+  assert.deepEqual(claims.map(([, params]) => { const meta = JSON.parse(params[2]); return [params[0], meta.coins, meta.kind, meta.role, meta.groupId, meta.awardDate]; }), [
+    [9, 2, "top_of_day", "owner", 2, "2026-11-13"], [10, 1, "top_of_day", "member", 2, "2026-11-13"], [11, 1, "top_of_day", "member", 2, "2026-11-13"],
+    [9, 3, "streak_3", "owner", 2, "2026-11-13"], [10, 2, "streak_3", "member", 2, "2026-11-13"], [11, 2, "streak_3", "member", 2, "2026-11-13"],
+  ], "owner 2 / members 1, then owner 3 / members 2");
   assert.equal(notices.length, 6);
+  assert.match(notices[0].body, /เคาน์เตอร์/, "the member is told where to collect the Coins");
   const played = conn.statements.find(([sql]) => sql.includes("FROM groups_clubs g WHERE g.status = 'active'"));
   assert.deepEqual(played[1], ["2026-11-12 00:00:00", "2026-11-13 00:00:00", "2026-11-11 00:00:00", "2026-11-12 00:00:00", "2026-11-13 00:00:00", "2026-11-14 00:00:00"]);
 });

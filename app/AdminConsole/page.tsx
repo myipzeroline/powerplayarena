@@ -17,7 +17,7 @@ type AdminConsolePageProps = {
   searchParams: Promise<{ key?: string | string[]; report?: string | string[] }>;
 };
 
-export const adminConsoleSections = ["dashboard", "members", "staff", "roles", "reports", "content", "coupons", "bookings", "rank", "classes", "promotions", "bigscreen", "scanner", "trainers", "audit", "security", "system", "analysis"] as const;
+export const adminConsoleSections = ["dashboard", "members", "staff", "roles", "reports", "content", "coupons", "bookings", "rank", "classes", "promotions", "groups", "bigscreen", "scanner", "trainers", "audit", "security", "system", "analysis"] as const;
 export type AdminConsoleSection = (typeof adminConsoleSections)[number];
 
 function readSingle(value: string | string[] | undefined) {

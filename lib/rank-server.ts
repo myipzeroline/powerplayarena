@@ -59,6 +59,64 @@ export type RankSlotView = {
   mine: { bookingNo: string; status: string } | null; cancelReason: string | null;
 };
 
+type RoomView = ReturnType<typeof roomView>;
+
+function roomView(room: RoomRow, slots: RankSlotView[]) {
+  return {
+    id: Number(room.id), slug: room.slug, title: room.title, levelName: room.levelName, icon: room.icon, kind: room.kind, teamSize: Number(room.teamSize),
+    courtName: room.courtName, price: Number(room.price), capacity: Number(room.capacity), minPlayers: Number(room.minPlayers),
+    rules: room.rules, prize: room.prize, prizeCoins: room.prizeCoins, matchMinutes: Number(room.matchMinutes), closeMinutes: Number(room.closeMinutes),
+    metadata: room.metadata, slots,
+  };
+}
+
+// The session times of the rooms on the coming `days` days with places left in real time, the member's
+// own entries, and whether the room's court is taken by someone else where no session exists yet.
+async function roomViews(userId: number, rooms: RoomRow[], now: number, days: number): Promise<RoomView[]> {
+  if (!rooms.length) return [];
+  const today = bangkokToday(now);
+  const from = `${today} 00:00:00`;
+  const to = `${weekDates(today, days + 1).at(-1)!.date} 00:00:00`;
+  const roomIds = rooms.map((room) => room.id);
+  const sessions = await query<SessionRow>(
+    `SELECT s.id, s.room_id roomId, DATE_FORMAT(s.starts_at, '%Y-%m-%d %H:%i:%s') startsAt, DATE_FORMAT(s.ends_at, '%Y-%m-%d %H:%i:%s') endsAt, s.status, s.matched_at matchedAt, s.cancel_reason cancelReason, ` +
+      `(SELECT COUNT(*) FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND (${takenBookingAs("b")})) taken, ` +
+      "(SELECT COUNT(*) FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND b.status IN ('paid','checked_in')) paid, " +
+      `(SELECT b.booking_no FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND e.user_id = ? AND (${takenBookingAs("b")}) LIMIT 1) myBookingNo, ` +
+      `(SELECT b.status FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND e.user_id = ? AND (${takenBookingAs("b")}) LIMIT 1) myStatus ` +
+      `FROM rank_sessions s WHERE s.room_id IN (${placeholders(roomIds.length)}) AND s.starts_at >= ? AND s.starts_at < ?`,
+    [userId, userId, ...roomIds, from, to],
+  );
+  // A room's court taken by someone else, where no session exists yet: that time cannot run.
+  const courtIds = [...new Set(rooms.map((room) => Number(room.courtId)).filter(Boolean))];
+  const linked = courtIds.length ? await linkedCourts((sql, params) => query(sql, params), courtIds) : [];
+  const occupied = linked.length ? await query<Occupied>(
+    `SELECT court_id courtId, DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i:%s') startsAt, DATE_FORMAT(ends_at, '%Y-%m-%d %H:%i:%s') endsAt FROM bookings WHERE court_id IN (${placeholders(linked.length)}) AND starts_at < ? AND ends_at > ? AND (${takenBookingAs("bookings")})` +
+      ` UNION ALL SELECT court_id courtId, DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i:%s') startsAt, DATE_FORMAT(ends_at, '%Y-%m-%d %H:%i:%s') endsAt FROM court_blocks WHERE court_id IN (${placeholders(linked.length)}) AND cancelled_at IS NULL AND starts_at < ? AND ends_at > ?`,
+    [...linked, to, from, ...linked, to, from],
+  ) : [];
+  const sharedRows = linked.length ? await query<{ id: number; sharedSpace: string | null }>("SELECT id, shared_space sharedSpace FROM courts WHERE shared_space IS NOT NULL AND shared_space <> ''") : [];
+  return rooms.map((room) => {
+    const courtSet = room.courtId ? new Set(linkedCourtIds([Number(room.courtId)], sharedRows)) : new Set<number>();
+    const slots = roomSlotsAhead(room, today, days).map((slot): RankSlotView => {
+      const session = sessions.find((item) => Number(item.roomId) === Number(room.id) && item.startsAt === slot.startsAt);
+      const times = sessionTimes(slot.startsAt, Number(room.matchMinutes), Number(room.closeMinutes));
+      const taken = Number(session?.taken || 0);
+      const left = Math.max(0, Number(room.capacity) - taken);
+      const courtBusy = !session && room.courtId ? occupied.some((item) => courtSet.has(Number(item.courtId)) && slot.startsAt < item.endsAt && slot.endsAt > item.startsAt) : false;
+      const status = (session?.status || "none") as RankSlotView["status"];
+      return {
+        ...slot, sessionId: session ? Number(session.id) : null, status, taken, paid: Number(session?.paid || 0), left,
+        joinable: now < times.closeAt && (status === "open" || status === "none") && left > 0 && !courtBusy,
+        courtBusy, matched: Boolean(session?.matchedAt), closesAt: clock(wall(times.closeAt)), matchAt: clock(wall(times.matchAt)),
+        mine: session?.myBookingNo ? { bookingNo: session.myBookingNo, status: String(session.myStatus) } : null,
+        cancelReason: session?.cancelReason || null,
+      };
+    }).filter((slot) => sessionTimes(slot.startsAt, 0, 0).start + 2 * 3_600_000 > now);
+    return roomView(room, slots);
+  });
+}
+
 // What the member app shows in the Buffet Rank / Open Run tab of a sport: the member's level and the
 // rooms with their session times of the coming week, places left and the member's own entries.
 export async function loadRankView(userId: number, sportSlug: string, now = Date.now()) {
@@ -69,57 +127,57 @@ export async function loadRankView(userId: number, sportSlug: string, now = Date
   const rating = Number(ratingRow?.rating ?? settings.start);
   const tier = tierFor(rating, settings.tiers);
   const rooms = await query<RoomRow>(`SELECT ${roomColumns} FROM rank_rooms r LEFT JOIN courts c ON c.id = r.court_id WHERE r.sport_id = ? AND r.active = TRUE ORDER BY r.sort_order, r.id`, [sport.id]);
-  const today = bangkokToday(now);
-  const from = `${today} 00:00:00`;
-  const to = `${weekDates(today, RANK_DAYS_AHEAD + 1).at(-1)!.date} 00:00:00`;
-  const roomIds = rooms.map((room) => room.id);
-  const sessions = roomIds.length ? await query<SessionRow>(
-    `SELECT s.id, s.room_id roomId, DATE_FORMAT(s.starts_at, '%Y-%m-%d %H:%i:%s') startsAt, DATE_FORMAT(s.ends_at, '%Y-%m-%d %H:%i:%s') endsAt, s.status, s.matched_at matchedAt, s.cancel_reason cancelReason, ` +
-      `(SELECT COUNT(*) FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND (${takenBookingAs("b")})) taken, ` +
-      "(SELECT COUNT(*) FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND b.status IN ('paid','checked_in')) paid, " +
-      `(SELECT b.booking_no FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND e.user_id = ? AND (${takenBookingAs("b")}) LIMIT 1) myBookingNo, ` +
-      `(SELECT b.status FROM rank_entries e JOIN bookings b ON b.id = e.booking_id WHERE e.session_id = s.id AND e.user_id = ? AND (${takenBookingAs("b")}) LIMIT 1) myStatus ` +
-      `FROM rank_sessions s WHERE s.room_id IN (${placeholders(roomIds.length)}) AND s.starts_at >= ? AND s.starts_at < ?`,
-    [userId, userId, ...roomIds, from, to],
-  ) : [];
-  // A room's court taken by someone else, where no session exists yet: that time cannot run.
-  const courtIds = [...new Set(rooms.map((room) => Number(room.courtId)).filter(Boolean))];
-  const linked = courtIds.length ? await linkedCourts((sql, params) => query(sql, params), courtIds) : [];
-  const occupied = linked.length ? await query<Occupied>(
-    `SELECT court_id courtId, DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i:%s') startsAt, DATE_FORMAT(ends_at, '%Y-%m-%d %H:%i:%s') endsAt FROM bookings WHERE court_id IN (${placeholders(linked.length)}) AND starts_at < ? AND ends_at > ? AND (${takenBookingAs("bookings")})` +
-      ` UNION ALL SELECT court_id courtId, DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i:%s') startsAt, DATE_FORMAT(ends_at, '%Y-%m-%d %H:%i:%s') endsAt FROM court_blocks WHERE court_id IN (${placeholders(linked.length)}) AND cancelled_at IS NULL AND starts_at < ? AND ends_at > ?`,
-    [...linked, to, from, ...linked, to, from],
-  ) : [];
-  const sharedRows = linked.length ? await query<{ id: number; sharedSpace: string | null }>("SELECT id, shared_space sharedSpace FROM courts WHERE shared_space IS NOT NULL AND shared_space <> ''") : [];
   return {
     sport: { id: Number(sport.id), slug: sport.slug, name: sport.name },
     rating: { rating, games: Number(ratingRow?.games || 0), wins: Number(ratingRow?.wins || 0), losses: Number(ratingRow?.losses || 0), tier: tier.name, tierMin: tier.min, next: tier.next },
     tiers: settings.tiers,
-    rooms: rooms.map((room) => {
-      const courtSet = room.courtId ? new Set(linkedCourtIds([Number(room.courtId)], sharedRows)) : new Set<number>();
-      const slots = roomSlotsAhead(room, today).map((slot): RankSlotView => {
-        const session = sessions.find((item) => Number(item.roomId) === Number(room.id) && item.startsAt === slot.startsAt);
-        const times = sessionTimes(slot.startsAt, Number(room.matchMinutes), Number(room.closeMinutes));
-        const taken = Number(session?.taken || 0);
-        const left = Math.max(0, Number(room.capacity) - taken);
-        const courtBusy = !session && room.courtId ? occupied.some((item) => courtSet.has(Number(item.courtId)) && slot.startsAt < item.endsAt && slot.endsAt > item.startsAt) : false;
-        const status = (session?.status || "none") as RankSlotView["status"];
-        return {
-          ...slot, sessionId: session ? Number(session.id) : null, status, taken, paid: Number(session?.paid || 0), left,
-          joinable: now < times.closeAt && (status === "open" || status === "none") && left > 0 && !courtBusy,
-          courtBusy, matched: Boolean(session?.matchedAt), closesAt: clock(wall(times.closeAt)), matchAt: clock(wall(times.matchAt)),
-          mine: session?.myBookingNo ? { bookingNo: session.myBookingNo, status: String(session.myStatus) } : null,
-          cancelReason: session?.cancelReason || null,
-        };
-      }).filter((slot) => sessionTimes(slot.startsAt, 0, 0).start + 2 * 3_600_000 > now);
-      return {
-        id: Number(room.id), slug: room.slug, title: room.title, levelName: room.levelName, icon: room.icon, kind: room.kind, teamSize: Number(room.teamSize),
-        courtName: room.courtName, price: Number(room.price), capacity: Number(room.capacity), minPlayers: Number(room.minPlayers),
-        rules: room.rules, prize: room.prize, prizeCoins: room.prizeCoins, matchMinutes: Number(room.matchMinutes), closeMinutes: Number(room.closeMinutes),
-        metadata: room.metadata, slots,
-      };
-    }),
+    rooms: await roomViews(userId, rooms, now, RANK_DAYS_AHEAD),
   };
+}
+
+const slotEnd = (slot: Pick<RankSlotView, "date" | "to">) => sessionTimes(`${slot.date} ${slot.to === "24:00" ? "23:59" : slot.to}:00`, 0, 0).start;
+
+type LiveRoomRow = RoomRow & { sportSlug: string; sportName: string; sportIcon: string; sportOrder: number };
+
+export type LiveGame = {
+  sportSlug: string; sportName: string; sportIcon: string; roomId: number; roomTitle: string; roomIcon: string; kind: "buffet" | "open_run";
+  levelName: string | null; teamSize: number; capacity: number; minPlayers: number; price: number;
+  date: string; from: string; to: string; startsAt: string; day: "today" | "tomorrow";
+  taken: number; left: number; joinable: boolean; live: boolean; mine: boolean;
+};
+
+// Find Your Game (PPA app analysis V2, item 4): the club's Buffet Rank and Open Run sessions of every
+// sport that members can still join or that are being played now, with places left in real time. Each
+// room shows its next time of today (or tomorrow once today's are over); in-progress games come first.
+export async function loadLiveGames(userId: number, now = Date.now()) {
+  const rooms = await query<LiveRoomRow>(
+    `SELECT ${roomColumns}, s.slug sportSlug, s.name_th sportName, s.icon sportIcon, s.sort_order sportOrder FROM rank_rooms r JOIN sports s ON s.id = r.sport_id AND s.active = TRUE LEFT JOIN courts c ON c.id = r.court_id WHERE r.active = TRUE ORDER BY s.sort_order, r.sort_order, r.id LIMIT 40`,
+  );
+  const views = await roomViews(userId, rooms, now, 2);
+  const today = bangkokToday(now);
+  const games: LiveGame[] = [];
+  views.forEach((view, index) => {
+    const room = rooms[index];
+    const slot = view.slots.find((item) => {
+      if (item.status === "cancelled" || item.status === "finished") return false;
+      const start = sessionTimes(item.startsAt, 0, 0).start;
+      const end = slotEnd(item);
+      const live = Boolean(item.sessionId) && item.status !== "none" && now >= start && now < end;
+      return live || item.joinable;
+    });
+    if (!slot) return;
+    const start = sessionTimes(slot.startsAt, 0, 0).start;
+    const end = slotEnd(slot);
+    games.push({
+      sportSlug: room.sportSlug, sportName: room.sportName, sportIcon: room.sportIcon, roomId: view.id, roomTitle: view.title, roomIcon: view.icon, kind: view.kind,
+      levelName: view.levelName, teamSize: view.teamSize, capacity: view.capacity, minPlayers: view.minPlayers, price: view.price,
+      date: slot.date, from: slot.from, to: slot.to, startsAt: slot.startsAt, day: slot.date === today ? "today" : "tomorrow",
+      taken: slot.taken, left: slot.left, joinable: slot.joinable, live: Boolean(slot.sessionId) && now >= start && now < end, mine: Boolean(slot.mine),
+    });
+  });
+  games.sort((a, b) => Number(b.live) - Number(a.live) || a.startsAt.localeCompare(b.startsAt) || 0);
+  const sports = [...new Map(rooms.map((room) => [room.sportSlug, { slug: room.sportSlug, name: room.sportName, icon: room.sportIcon }])).values()];
+  return { games, sports };
 }
 
 async function lockRoom(conn: Connection, roomId: number) {

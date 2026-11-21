@@ -6,7 +6,7 @@ import { AdminNotice } from "@/components/admin-notice";
 import type { NoticeTone } from "@/lib/admin-notices";
 
 type Purpose = "member" | "booking" | "coupon" | "entitlement" | "payment";
-type Detail = { title?: string; startsAt?: string; endsAt?: string; checkInOpen?: boolean; remainingUses?: number | null; expiresAt?: string | null; amount?: number; status?: string };
+type Detail = { title?: string; startsAt?: string; endsAt?: string; checkInOpen?: boolean; remainingUses?: number | null; expiresAt?: string | null; amount?: number; status?: string; entitlementType?: string; coins?: number | null };
 type Result = { valid: boolean; consumed: boolean; qr: { displayName: string; memberCode: string; purpose: Purpose; refId: string | null }; detail?: Detail };
 
 // What each QR grants and what confirming does, in the staff member's language.
@@ -155,6 +155,8 @@ export function AdminQrScanner({ lang }: { lang: "th" | "en" }) {
   const detail = result?.detail;
   const notToday = purpose === "booking" && detail?.checkInOpen === false;
   const usesLeft = typeof detail?.remainingUses === "number" ? detail.remainingUses : null;
+  // Group Coins won with a ก๊วน (lib/group-awards.ts): confirming adds them to the member's wallet.
+  const groupCoins = purpose === "entitlement" && detail?.entitlementType === "group_coin" ? Number(detail.coins) || 0 : 0;
 
   return <section className="admin-panel qr-scanner" aria-label={th ? "สแกน QR" : "QR scanner"}>
     <h2>{th ? "สแกน QR เข้าใช้บริการ" : "Scan access QR"}</h2>
@@ -170,15 +172,15 @@ export function AdminQrScanner({ lang }: { lang: "th" | "en" }) {
     </form>
     {message ? <AdminNotice tone={message.tone}>{message.text}</AdminNotice> : null}
     {result && purpose && <div className="qr-scanner-result">
-      <span className="admin-badge neutral">{say(purposeLabels[purpose] || [purpose, purpose])}</span>
+      <span className="admin-badge neutral">{groupCoins ? say(["Coin รางวัลก๊วน", "Group Coins"]) : say(purposeLabels[purpose] || [purpose, purpose])}</span>
       <h3>{result.qr.displayName}</h3>
       <p>{result.qr.memberCode}</p>
       {detail?.title ? <p className="qr-scanner-grant">{detail.title}</p> : null}
       {purpose === "booking" && detail?.startsAt ? <p>{th ? "เวลา" : "Time"} {detail.startsAt}{detail.endsAt ? `–${detail.endsAt}` : ""} {th ? "น." : ""}</p> : null}
-      {usesLeft !== null ? <p>{th ? `เหลือ ${usesLeft} ครั้ง` : `${usesLeft} uses left`}</p> : null}
+      {groupCoins ? <p className="qr-scanner-grant">+{groupCoins} Coin</p> : usesLeft !== null ? <p>{th ? `เหลือ ${usesLeft} ครั้ง` : `${usesLeft} uses left`}</p> : null}
       {detail?.expiresAt && purpose !== "booking" ? <p>{th ? "ใช้ได้ถึง" : "Valid until"} {detail.expiresAt}</p> : null}
       {notToday ? <AdminNotice tone="warning">{th ? "เช็คอินได้ในวันที่จอง" : "Check-in opens on the booking day"}</AdminNotice> : null}
-      {result.valid && !result.consumed && purpose !== "payment" && !notToday && <button className="primary" disabled={busy} onClick={() => void verify(token, true)}>{say(confirmLabels[purpose])}</button>}
+      {result.valid && !result.consumed && purpose !== "payment" && !notToday && <button className="primary" disabled={busy} onClick={() => void verify(token, true)}>{groupCoins ? say([`ให้ ${groupCoins} Coin เข้ากระเป๋าสมาชิก`, `Add ${groupCoins} Coins to the member's wallet`]) : say(confirmLabels[purpose])}</button>}
       {purpose === "payment" && <AdminNotice tone="info">{th ? "QR การชำระเงินไม่ใช่สิทธิ์เข้าใช้บริการ กรุณาตรวจรายการในระบบการเงิน" : "Payment QR is not an access pass. Review it in payments."}</AdminNotice>}
     </div>}
   </section>;

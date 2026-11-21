@@ -7,6 +7,8 @@ export const sectionPermissions: Record<string, string> = {
   // Classes (programs, timetable, class rosters) run with bookings; Promotion (weekly deals, Member
   // packages) is app content.
   classes: "bookings.manage", promotions: "content.manage",
+  // Groups (ก๊วน) made by members: their members, photos and descriptions, and the group Coins.
+  groups: "members.manage",
 };
 
 // Permissions for /api/admin/<resource> (any one is enough); null means the resource is not exposed.
@@ -19,6 +21,7 @@ const routePermissions: Record<string, string[]> = {
   receipts: ["payments.manage", "sales.manage", "reports.view"], reports: ["reports.view", "payments.manage"],
   "screen-programs": ["content.manage"], rank: ["bookings.manage"], sports: ["bookings.manage"],
   classes: ["bookings.manage"], promotions: ["content.manage"], "ppa-members": ["members.manage"],
+  groups: ["members.manage"],
 };
 
 export function requiredPermissions(resource: string, method: string) {

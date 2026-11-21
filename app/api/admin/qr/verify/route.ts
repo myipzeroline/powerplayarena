@@ -28,7 +28,7 @@ type QrRow = {
 const details: Record<string, string> = {
   booking: "SELECT title, DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') startsAt, DATE_FORMAT(ends_at, '%H:%i') endsAt, starts_at < CURDATE() + INTERVAL 1 DAY checkInToday FROM bookings WHERE booking_no = ? AND user_id = ? LIMIT 1",
   coupon: "SELECT c.name title, uc.remaining_uses remainingUses, DATE_FORMAT(uc.expires_at, '%Y-%m-%d') expiresAt FROM user_coupons uc JOIN coupons c ON c.id = uc.coupon_id WHERE uc.id = ? AND uc.user_id = ? LIMIT 1",
-  entitlement: "SELECT title, remaining_uses remainingUses, DATE_FORMAT(ends_at, '%Y-%m-%d') expiresAt FROM user_entitlements WHERE id = ? AND user_id = ? LIMIT 1",
+  entitlement: "SELECT title, remaining_uses remainingUses, DATE_FORMAT(ends_at, '%Y-%m-%d') expiresAt, entitlement_type entitlementType, CAST(JSON_VALUE(metadata, '$.coins') AS UNSIGNED) coins FROM user_entitlements WHERE id = ? AND user_id = ? LIMIT 1",
   member: `SELECT plan_name title, DATE_FORMAT(ends_at, '%Y-%m-%d') expiresAt FROM memberships WHERE id = ? AND user_id = ? AND ${MEMBERSHIP_NOT_PAUSED} LIMIT 1`,
   payment: "SELECT payment_no title, amount, status FROM payments WHERE payment_no = ? AND user_id = ? LIMIT 1",
 };
@@ -40,6 +40,30 @@ const visitTitle: Record<string, string> = {
   entitlement: "SELECT title FROM user_entitlements WHERE id = ? AND user_id = ? LIMIT 1",
   member: `SELECT plan_name FROM memberships WHERE id = ? AND user_id = ? AND ${MEMBERSHIP_NOT_PAUSED} LIMIT 1`,
 };
+
+type Connection = Awaited<ReturnType<typeof pool.getConnection>>;
+
+// A group Coin claim (entitlement type group_coin) was just used: add its Coins to the wallet, write the
+// ledger row and tell the member, inside the redemption transaction. Other rights change nothing here.
+async function creditGroupCoins(conn: Connection, entitlementId: number, userId: number) {
+  const [rows] = await conn.execute(
+    "SELECT entitlement_type entitlementType, title, CAST(metadata AS CHAR) metadata FROM user_entitlements WHERE id = ? AND user_id = ? LIMIT 1",
+    [entitlementId, userId],
+  );
+  const right = (rows as { entitlementType: string; title: string; metadata: string | null }[])[0];
+  if (right?.entitlementType !== "group_coin") return;
+  let meta: Record<string, unknown> = {};
+  try { meta = JSON.parse(right.metadata || "{}"); } catch { meta = {}; }
+  const coins = Number(meta.coins);
+  if (!Number.isInteger(coins) || coins <= 0 || coins > 1000) return;
+  await conn.execute("INSERT IGNORE INTO wallet_accounts (user_id) VALUES (?)", [userId]);
+  await conn.execute("UPDATE wallet_accounts SET coin_balance = coin_balance + ? WHERE user_id = ?", [coins, userId]);
+  await conn.execute(
+    "INSERT INTO wallet_ledger (user_id, kind, coin_delta, ref_type, ref_id, note) VALUES (?, 'coin_earn', ?, 'group', ?, ?)",
+    [userId, coins, Number(meta.groupId) || null, `รับ Coin ก๊วน ${String(meta.groupName || "")}`.trim().slice(0, 255)],
+  );
+  await conn.execute("INSERT INTO notifications (user_id, title, body) VALUES (?, ?, ?)", [userId, "ได้รับ Coin แล้ว", `${right.title} · +${coins} Coin`.slice(0, 2000)]);
+}
 
 export async function POST(req: NextRequest) {
   const adminError = await assertAdminRequest(req);
@@ -130,6 +154,8 @@ export async function POST(req: NextRequest) {
           [Number(qr.refId), qr.userId],
         );
         affectedRows = (result as { affectedRows: number }).affectedRows;
+        // Group Coins (lib/group-awards.ts) reach the member's wallet when staff scan the claim QR.
+        if (affectedRows) await creditGroupCoins(conn, Number(qr.refId), qr.userId);
       }
       if (qr.purpose === "member" && qr.refId) {
         const [memberships] = await conn.execute(`SELECT id FROM memberships WHERE id = ? AND user_id = ? AND status = 'active' AND starts_at <= NOW() AND ends_at > NOW() AND ${MEMBERSHIP_NOT_PAUSED} FOR UPDATE`, [qr.refId, qr.userId]);

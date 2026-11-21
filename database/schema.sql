@@ -333,6 +333,9 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS request_id VARCHAR(64) NULL AFTER 
 -- PDPA consent: when the member accepted the published privacy policy (site_setting privacy-policy) and which version.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS pdpa_accepted_at DATETIME NULL AFTER status;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS pdpa_version VARCHAR(20) NULL AFTER pdpa_accepted_at;
+-- Member guide (คู่มือการใช้งาน): the guide version the member finished or skipped. The app opens the
+-- guide by itself once per version (on any phone); Profile › คู่มือการใช้งาน opens it at any time.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guide_version VARCHAR(20) NULL AFTER pdpa_version;
 -- Walk-in system user (lib/walk-in.ts): owns counter bookings and payments of customers without a
 -- LINE account. Its LINE id can never collide with a real one (LINE ids start with "U").
 INSERT IGNORE INTO users (line_user_id, display_name, member_code, status)
@@ -479,6 +482,8 @@ CREATE TABLE IF NOT EXISTS groups_clubs (
 ALTER TABLE groups_clubs ADD COLUMN IF NOT EXISTS max_players INT NOT NULL DEFAULT 4 AFTER level_name;
 ALTER TABLE groups_clubs ADD COLUMN IF NOT EXISTS play_at DATETIME NULL AFTER max_players;
 ALTER TABLE groups_clubs ADD INDEX IF NOT EXISTS idx_groups_open (status, play_at);
+-- Group photo uploaded by the owner (/uploads/groups/<file>, app/api/groups/photo). Staff can remove it.
+ALTER TABLE groups_clubs ADD COLUMN IF NOT EXISTS photo_url VARCHAR(255) NULL AFTER description;
 
 -- Players in a Find Your Game slot. The owner is always the first member.
 CREATE TABLE IF NOT EXISTS group_members (
@@ -821,6 +826,9 @@ FROM (
   UNION ALL SELECT 'badminton', 'badminton-competitive', 'แข่งขัน', 'แข่งขัน', '🏆', 'buffet', 2, 'สนาม 10', 100, 16, 4, '18:00-20:00,20:00-22:00', 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่', 'อันดับ 1–3 ของรอบรับ Coin สะสม', '5,3,2', 40, FALSE
   UNION ALL SELECT 'basketball', 'basketball-open-run-3x3', 'Open Run 3x3', NULL, '🏀', 'open_run', 3, 'เอาท์ดอร์ 3x3', 70, 18, 15, '18:00-20:00,20:00-22:00', '18 คน · 6 ทีม · แข่ง 10 นาที/เกม · แพ้ออก · ชนะติดกัน 2 ครั้งออกคู่', 'ทีมชนะมากที่สุดของรอบรับ Coin สะสม', '5,3,2', 10, TRUE
   UNION ALL SELECT 'basketball', 'basketball-open-run-5x5', 'Open Run 5x5', NULL, '🏀', 'open_run', 5, 'อินดอร์ Full Court', 70, 20, 15, '18:00-20:00,20:00-22:00', '20 คน · 4 ทีม · แข่ง 10 นาที/เกม · แพ้ออก · ชนะติดกัน 2 ครั้งออกคู่', 'ทีมชนะมากที่สุดของรอบรับ Coin สะสม', '5,3,2', 20, TRUE
+  -- Find Your Game shows Pickleball next to Badminton and Basketball (PPA app analysis V2, item 4).
+  UNION ALL SELECT 'pickleball', 'pickleball-beginner', 'มือใหม่', 'มือใหม่', '🥒', 'buffet', 2, 'สนาม 6', 100, 12, 4, '18:00-20:00,20:00-22:00', 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่', 'อันดับ 1–3 ของรอบรับ Coin สะสม', '5,3,2', 10, TRUE
+  UNION ALL SELECT 'pickleball', 'pickleball-intermediate', 'พอตัว', 'พอตัว', '💪', 'buffet', 2, 'สนาม 5', 100, 12, 4, '18:00-20:00,20:00-22:00', 'แพ้ออก · ชนะติดกัน 2 ครั้งออกทั้งคู่', 'อันดับ 1–3 ของรอบรับ Coin สะสม', '5,3,2', 20, FALSE
 ) r
 JOIN sports s ON s.slug = r.sport
 LEFT JOIN courts c ON c.sport_id = s.id AND c.name = r.court;

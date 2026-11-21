@@ -20,7 +20,7 @@ test("important member actions ask for confirmation in the app, not with the bro
   assert.match(source, /onPay=\{askPay\}/, "payment methods open the confirmation first");
   assert.match(source, /onRedeem=\{askRedeem\}/);
   assert.match(source, /onCancelPending=\{askCancelPending\}/);
-  assert.match(source, /onLeave=\{askLeaveGroup\} onClose=\{askCloseGroup\}/);
+  assert.match(source, /onLeave=\{askLeaveGroup\}\s+onClose=\{askCloseGroup\}/, "leaving or closing a group asks first (group page)");
 });
 
 test("the payment screen names each method, shows the amount and says why a method is unavailable", () => {
@@ -39,7 +39,7 @@ test("loading states say so in words, with an icon", () => {
   const source = app();
   const loading = source.slice(source.indexOf("function MemberLoading("), source.indexOf("function SlotSkeleton("));
   assert.match(loading, /<LoadingNote[^>]*text=\{t\("กำลังโหลดข้อมูลสมาชิก"\)\}/);
-  assert.match(source, /<LoadingNote text=\{t\("กำลังโหลด QR\.\.\."\)\}/, "the member QR says it is loading");
+  assert.match(readFileSync("components/member-scan.tsx", "utf8"), /<LoadingNote text=\{t\("กำลังโหลด QR\.\.\."\)\}/, "the member QR says it is loading");
   assert.match(source, /className="member-updating-pill"/, "a reopen says it is updating");
   assert.match(source, /t\("กำลังดำเนินการ…"\)/, "busy booking and payment buttons say they are working");
   assert.match(readFileSync("components/booking-calendar.tsx", "utf8"), /<LoadingNote[^>]*text=\{t\("กำลังโหลดวันว่าง"\)\}/);

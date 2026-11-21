@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ppa-lime: #b7ff2a;
-  --color-ppa-lime-2: #8ee600;
+  --color-ppa-orange: #ff6b00;
+  --color-ppa-orange-2: #ff8a2a;
   --color-ppa-green: #2ecc71;
   --color-ppa-bg: #0a0a0c;
   --color-ppa-card: #141417;
@@ -13,8 +13,10 @@
 
 @layer base {
 :root {
-  --orange: #b7ff2a;
-  --orange-2: #8ee600;
+  /* PPA corporate identity (PPA app analysis V2): Power Play orange on charcoal. Text on an orange
+     fill is near-black (#1a0d00, 6.9:1); orange text on charcoal reads at 6.6:1. */
+  --orange: #ff6b00;
+  --orange-2: #ff8a2a;
   --green: #2ecc71;
   --red: #e74c3c;
   --bg: #0a0a0c;
@@ -23,13 +25,15 @@
   --line: #26262c;
   --text: #f2f2f2;
   --muted: #8b8b95;
-  --lime-glow: rgb(183 255 42 / 18%);
-  --lime-line: rgb(183 255 42 / 36%);
-  --lime-soft: rgb(183 255 42 / 12%);
-  /* Orange accent of the package page, Find Your Game and GYMNOS designs
-     (ppaapp.netlify.app). --orange is the app-wide lime accent and stays as is. */
-  --brand-orange: #ff6a00;
-  --brand-orange-2: #ff8a2a;
+  --accent-glow: rgb(255 107 0 / 20%);
+  --accent-line: rgb(255 107 0 / 40%);
+  --accent-soft: rgb(255 107 0 / 12%);
+  --on-orange: #1a0d00;
+  /* Readable secondary text on charcoal (descriptions, notes): #cccccc, 11.9:1 on the cards. */
+  --text-2: #cccccc;
+  /* The same orange under the name the package page, Find Your Game and GYMNOS styles use. */
+  --brand-orange: var(--orange);
+  --brand-orange-2: var(--orange-2);
 }
 
 * {
@@ -42,7 +46,7 @@ body {
   margin: 0;
   min-height: 100%;
   background:
-    radial-gradient(ellipse 60% 40% at 80% 0%, var(--lime-soft), transparent),
+    radial-gradient(ellipse 60% 40% at 80% 0%, var(--accent-soft), transparent),
     radial-gradient(ellipse 50% 40% at 10% 100%, rgb(46 204 113 / 6%), transparent),
     #060607;
   color: var(--text);
@@ -117,14 +121,14 @@ button:disabled {
   min-width: 0;
   max-width: 178px;
   height: 32px;
-  border: 1px solid rgb(183 255 42 / 28%);
+  border: 1px solid rgb(255 107 0 / 28%);
   border-radius: 999px;
   display: inline-grid;
   grid-template-columns: 24px minmax(0, 1fr) 7px;
   align-items: center;
   gap: 8px;
   background:
-    linear-gradient(135deg, rgb(183 255 42 / 13%), rgb(46 204 113 / 6%)),
+    linear-gradient(135deg, rgb(255 107 0 / 13%), rgb(46 204 113 / 6%)),
     rgb(255 255 255 / 5%);
   color: #fff;
   padding: 3px 10px 3px 4px;
@@ -137,8 +141,8 @@ button:disabled {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, var(--orange), #2ecc71);
-  color: #071008;
+  background: linear-gradient(135deg, var(--orange-2), var(--orange));
+  color: var(--on-orange);
   font-size: 10px;
   font-weight: 900;
 }
@@ -255,11 +259,11 @@ button:disabled {
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 9px;
   display: grid;
   place-items: center;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   font-style: normal;
   font-size: 15px;
 }
@@ -305,12 +309,12 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   text-align: left;
-  color: #11180c;
-  background: linear-gradient(120deg, #d7ff63, #b7ff2a 58%, #6fb800);
+  color: #1a0d00;
+  background: linear-gradient(120deg, #ff8a2a, #ff6b00 58%, #d65200);
 }
 
 .premium-card {
-  box-shadow: 0 18px 34px var(--lime-glow);
+  box-shadow: 0 18px 34px var(--accent-glow);
 }
 
 .member-card::after {
@@ -322,7 +326,7 @@ button:disabled {
   font-size: 80px;
   font-style: italic;
   font-weight: 800;
-  color: rgb(10 16 8 / 9%);
+  color: rgb(26 13 0 / 10%);
 }
 
 .member-card span,
@@ -341,7 +345,7 @@ button:disabled {
 
 .member-card span,
 .member-card small {
-  color: rgb(17 24 12 / 72%);
+  color: rgb(26 13 0 / 82%);
 }
 
 .member-card strong {
@@ -406,10 +410,10 @@ button:disabled {
   font-weight: 800;
 }
 
-.ad-slide.lime {
+.ad-slide.accent {
   background:
-    linear-gradient(140deg, rgb(183 255 42 / 28%), transparent 54%),
-    linear-gradient(120deg, #16240b, #0d120b 72%);
+    linear-gradient(140deg, rgb(255 107 0 / 28%), transparent 54%),
+    linear-gradient(120deg, #24140a, #0f0c0a 72%);
 }
 
 .ad-slide.court {
@@ -426,7 +430,7 @@ button:disabled {
 
 .ad-slide.trainer {
   background:
-    linear-gradient(140deg, rgb(183 255 42 / 20%), transparent 48%),
+    linear-gradient(140deg, rgb(255 107 0 / 20%), transparent 48%),
     linear-gradient(120deg, #1d1f10, #10120d 72%);
 }
 
@@ -435,7 +439,7 @@ button:disabled {
   width: max-content;
   border-radius: 6px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   padding: 3px 9px;
   font-family: var(--font-inter), var(--font-aura), sans-serif;
   font-size: 8px;
@@ -466,7 +470,7 @@ button:disabled {
 .ad-slide em {
   z-index: 1;
   margin-top: 10px;
-  border: 1px solid rgb(183 255 42 / 45%);
+  border: 1px solid rgb(255 107 0 / 45%);
   border-radius: 9px;
   color: var(--orange);
   padding: 5px 11px;
@@ -508,7 +512,7 @@ button:disabled {
   flex-direction: column;
   justify-content: flex-end;
   gap: 9px;
-  background: linear-gradient(120deg, #1a250e, #0b1108);
+  background: linear-gradient(120deg, #28160a, #0f0b08);
 }
 
 .quick-actions {
@@ -529,8 +533,8 @@ button:disabled {
 }
 
 .quick-actions button.scan-action {
-  border-color: rgb(183 255 42 / 55%);
-  background: linear-gradient(155deg, #1e2c0d, #10150c 70%);
+  border-color: rgb(255 107 0 / 55%);
+  background: linear-gradient(155deg, #2c180a, #120d0a 70%);
 }
 
 .quick-actions span {
@@ -558,7 +562,7 @@ button:disabled {
 
 .complex-hero {
   min-height: 146px;
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 20px;
   padding: 18px;
   display: flex;
@@ -567,8 +571,8 @@ button:disabled {
   overflow: hidden;
   position: relative;
   background:
-    linear-gradient(140deg, rgb(183 255 42 / 20%), transparent 48%),
-    linear-gradient(120deg, #121d0c, #101314 70%);
+    linear-gradient(140deg, rgb(255 107 0 / 20%), transparent 48%),
+    linear-gradient(120deg, #22130a, #121012 70%);
 }
 
 .complex-hero::after {
@@ -607,7 +611,7 @@ button:disabled {
   border: 0;
   border-radius: 11px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   padding: 9px 16px;
   font-size: 12px;
   font-weight: 500;
@@ -649,7 +653,7 @@ button:disabled {
   border-radius: 6px;
   padding: 3px 9px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   font-family: var(--font-inter), var(--font-aura), sans-serif;
   font-size: 8px;
   font-weight: 700;
@@ -673,14 +677,14 @@ button:disabled {
 .primary {
   border: 0;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   font-weight: 500;
   transition: 0.2s;
 }
 
 .primary:active,
 .hero-deal button:active {
-  background: #ccff4f;
+  background: var(--orange-2);
   transform: translateY(1px);
 }
 
@@ -703,7 +707,7 @@ button:disabled {
   border-radius: 8px;
   display: grid;
   place-items: center;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   color: var(--orange);
   font-size: 13px;
 }
@@ -743,9 +747,9 @@ button:disabled {
 }
 
 .booking-focus {
-  border: 1px solid rgb(183 255 42 / 28%);
+  border: 1px solid rgb(255 107 0 / 28%);
   border-radius: 16px;
-  background: linear-gradient(150deg, #17230c, var(--card) 60%);
+  background: linear-gradient(150deg, #2a1608, var(--card) 60%);
   padding: 14px;
   margin-bottom: 12px;
 }
@@ -757,7 +761,7 @@ button:disabled {
 .booking-focus small {
   display: block;
   margin-top: 4px;
-  color: #dfff98;
+  color: #ffd2ad;
   font-size: 11px;
   font-weight: 300;
 }
@@ -830,7 +834,7 @@ button:disabled {
 .sport-strip button.on,
 .slot-list button.on {
   border-color: var(--orange);
-  background: var(--lime-soft);
+  background: var(--accent-soft);
 }
 
 .sport-strip span {
@@ -1013,8 +1017,8 @@ button:disabled {
 }
 
 .premium-profile {
-  border-color: rgb(183 255 42 / 28%);
-  background: linear-gradient(140deg, #17230c, var(--card) 62%);
+  border-color: rgb(255 107 0 / 28%);
+  background: linear-gradient(140deg, #2a1608, var(--card) 62%);
 }
 
 .avatar {
@@ -1024,7 +1028,7 @@ button:disabled {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #d7ff63, #6fb800);
+  background: linear-gradient(135deg, #ff8a2a, #d65200);
   font-size: 27px;
 }
 
@@ -1146,7 +1150,7 @@ button:disabled {
   left: 20px;
   right: 20px;
   bottom: 92px;
-  border: 1px solid rgb(183 255 42 / 35%);
+  border: 1px solid rgb(255 107 0 / 35%);
   border-radius: 14px;
   background: rgb(20 20 23 / 96%);
   color: #fff;
@@ -1179,8 +1183,8 @@ button:disabled {
 
 .seg button.on,
 .chip-grid button.on {
-  border-color: var(--lime-line);
-  background: var(--lime-soft);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
   color: var(--orange);
 }
 
@@ -1248,8 +1252,8 @@ button:disabled {
   justify-content: flex-end;
   gap: 9px;
   background:
-    linear-gradient(140deg, rgb(183 255 42 / 18%), transparent 54%),
-    linear-gradient(120deg, #151f0f, #111315);
+    linear-gradient(140deg, rgb(255 107 0 / 18%), transparent 54%),
+    linear-gradient(120deg, #22140c, #111315);
 }
 
 .promo-card span,
@@ -1257,7 +1261,7 @@ button:disabled {
   width: max-content;
   border-radius: 7px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   padding: 3px 9px;
   font-family: var(--font-inter), var(--font-aura), sans-serif;
   font-size: 8px;
@@ -1275,7 +1279,7 @@ button:disabled {
   border: 0;
   border-radius: 10px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   padding: 9px 14px;
   font-size: 12px;
   font-weight: 600;
@@ -1289,7 +1293,7 @@ button:disabled {
   justify-content: flex-end;
   gap: 8px;
   background:
-    linear-gradient(150deg, rgb(183 255 42 / 16%), transparent 50%),
+    linear-gradient(150deg, rgb(255 107 0 / 16%), transparent 50%),
     linear-gradient(120deg, #111, #171a1f);
 }
 
@@ -1339,7 +1343,7 @@ button:disabled {
 }
 
 .notice-unread {
-  border-color: var(--lime-line) !important;
+  border-color: var(--accent-line) !important;
 }
 
 .reward-grid,
@@ -1499,12 +1503,12 @@ button:disabled {
 .trainer-photo {
   width: 48px;
   height: 48px;
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 15px;
   display: grid;
   place-items: center;
   object-fit: cover;
-  background: linear-gradient(135deg, #2f3b18, #151a10);
+  background: linear-gradient(135deg, #3d2412, #1a120d);
   color: var(--text);
   font-size: 24px;
   font-style: normal;
@@ -1595,9 +1599,9 @@ button:disabled {
   z-index: 45;
   width: 38px;
   height: 38px;
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 50%;
-  background: #10130b;
+  background: #1a0f08;
   color: var(--orange);
   font-weight: 800;
 }
@@ -1614,7 +1618,7 @@ button:disabled {
 
 .tut-card {
   width: 100%;
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 18px;
   background: #111315;
   padding: 20px;
@@ -1697,19 +1701,19 @@ button:disabled {
 .home-bubble span {
   width: 42px;
   height: 42px;
-  border: 2px solid #33451a;
+  border: 2px solid #5a2c0c;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #16230b;
+  background: #2a1608;
   color: var(--orange);
   font-size: 18px;
-  box-shadow: 0 0 0 4px rgb(183 255 42 / 9%);
+  box-shadow: 0 0 0 4px rgb(255 107 0 / 9%);
 }
 
 .home-bubble.level span {
-  background: linear-gradient(135deg, #d7ff63, #6fb800);
-  color: #11180c;
+  background: linear-gradient(135deg, #ff8a2a, #d65200);
+  color: #1a0d00;
   font-size: 20px;
 }
 
@@ -1728,8 +1732,8 @@ button:disabled {
   margin: 0 0 14px;
   border-radius: 18px;
   padding: 16px;
-  background: linear-gradient(120deg, #d7ff63, #b7ff2a 58%, #6fb800);
-  color: #11180c;
+  background: linear-gradient(120deg, #ff8a2a, #ff6b00 58%, #d65200);
+  color: #1a0d00;
   box-shadow: none;
 }
 
@@ -1742,7 +1746,7 @@ button:disabled {
 
 .home-page .member-card .m1 {
   display: block;
-  color: #11180c;
+  color: #1a0d00;
   font-size: 16px;
   font-weight: 700;
   line-height: 1.1;
@@ -1792,7 +1796,7 @@ button:disabled {
 }
 
 .home-carousel .ad-slide.event {
-  background: linear-gradient(120deg, #1d2e0c, #101706);
+  background: linear-gradient(120deg, #2e1909, #140c06);
 }
 
 .home-carousel .ad-slide.shop {
@@ -1800,7 +1804,7 @@ button:disabled {
 }
 
 .home-carousel .ad-slide.food {
-  background: linear-gradient(120deg, #26350d, #141b08);
+  background: linear-gradient(120deg, #3a1e0a, #1a1008);
 }
 
 .home-carousel .ad-slide.airfit {
@@ -1816,7 +1820,7 @@ button:disabled {
   border-radius: 6px;
   padding: 3px 9px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   font-size: 8px;
   letter-spacing: 0;
 }
@@ -1854,7 +1858,7 @@ button:disabled {
   width: 100%;
   min-height: 0;
   margin: 12px 0 0;
-  border: 1px solid rgb(183 255 42 / 28%);
+  border: 1px solid rgb(255 107 0 / 28%);
   border-radius: 16px;
   background:
     linear-gradient(180deg, rgb(22 45 8 / 82%), rgb(15 16 20 / 96%)),
@@ -1886,7 +1890,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
   padding: 4px 9px;
   font-family: var(--font-inter), var(--font-aura), sans-serif;
   font-size: 9px;
@@ -1904,12 +1908,12 @@ button:disabled {
 
 .ticker-wrap {
   margin: 14px 2px 12px;
-  border: 1px dashed rgb(183 255 42 / 34%);
+  border: 1px dashed rgb(255 107 0 / 34%);
   border-radius: 12px;
   background: rgb(255 255 255 / 3%);
   overflow: hidden;
   padding: 12px 14px;
-  color: #d7ff93;
+  color: #ffc79a;
   font-size: 12px;
   font-weight: 700;
 }
@@ -1957,7 +1961,7 @@ button:disabled {
 }
 
 .fyg-live {
-  background: rgb(183 255 42 / 14%);
+  background: rgb(255 107 0 / 14%);
   color: var(--orange);
   padding: 4px 10px;
   border-radius: 20px;
@@ -2038,7 +2042,7 @@ button:disabled {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: linear-gradient(120deg, #17230c, #111411);
+  background: linear-gradient(120deg, #2a1608, #131110);
   color: var(--text);
   padding: 15px;
   display: flex;
@@ -2093,7 +2097,7 @@ button:disabled {
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: rgb(183 255 42 / 14%);
+  background: rgb(255 107 0 / 14%);
   font-size: 19px;
 }
 
@@ -2201,7 +2205,7 @@ button:disabled {
   border-radius: 12px;
   display: grid;
   place-items: center;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   font-size: 22px;
 }
 
@@ -2354,7 +2358,7 @@ button:disabled {
   display: grid;
   place-items: center;
   background: var(--orange);
-  color: #061000;
+  color: var(--on-orange);
   font-family: var(--font-inter), var(--font-aura), sans-serif;
   font-size: 22px;
   font-weight: 800;
@@ -2398,7 +2402,7 @@ button:disabled {
 .booking-row-ui .tag {
   flex: 0 0 auto;
   border-radius: 999px;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   color: var(--orange);
   padding: 5px 8px;
   font-size: 10px;
@@ -2485,7 +2489,7 @@ button:disabled {
 
 .mybooking-page .booking-row-ui .tag {
   border-radius: 8px;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   color: var(--orange);
   padding: 5px 7px;
   font-family: var(--font-inter), var(--font-aura), sans-serif;
@@ -2569,8 +2573,8 @@ button:disabled {
 }
 
 .noti-row.unread {
-  border-color: var(--lime-line);
-  background: linear-gradient(120deg, var(--lime-soft), var(--card) 56%);
+  border-color: var(--accent-line);
+  background: linear-gradient(120deg, var(--accent-soft), var(--card) 56%);
 }
 
 .noti-row .ni {
@@ -2580,7 +2584,7 @@ button:disabled {
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   font-size: 17px;
 }
 
@@ -2614,9 +2618,9 @@ button:disabled {
   width: 74px;
   height: 74px;
   margin: 0 auto;
-  border-color: var(--lime-line);
+  border-color: var(--accent-line);
   position: relative;
-  color: #11180c;
+  color: #1a0d00;
   font-size: 32px;
 }
 
@@ -2769,7 +2773,7 @@ button:disabled {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #2f3b18, #151a10);
+  background: linear-gradient(135deg, #3d2412, #1a120d);
   font-size: 34px;
 }
 
@@ -2840,9 +2844,9 @@ button:disabled {
 }
 
 .trainer-specialties span {
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 999px;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   color: var(--orange);
   padding: 5px 9px;
   font-size: 10px;
@@ -2896,7 +2900,7 @@ button:disabled {
   width: 100%;
   border: 1px solid var(--orange);
   border-radius: 16px;
-  background: linear-gradient(100deg, var(--lime-soft), var(--card) 60%);
+  background: linear-gradient(100deg, var(--accent-soft), var(--card) 60%);
   color: var(--text);
   padding: 13px 14px;
   display: flex;
@@ -2915,7 +2919,7 @@ button:disabled {
   width: 140px;
   height: 140px;
   border-radius: 50%;
-  background: radial-gradient(circle, var(--lime-glow), transparent 64%);
+  background: radial-gradient(circle, var(--accent-glow), transparent 64%);
   pointer-events: none;
   animation: trainerGlow 3.2s ease-in-out infinite;
 }
@@ -2927,7 +2931,7 @@ button:disabled {
   border-radius: 14px;
   display: grid;
   place-items: center;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   font-size: 24px;
 }
 
@@ -2964,7 +2968,7 @@ img.my-trainer-ava,
 
 .my-trainer-card em {
   border-radius: 999px;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   color: var(--orange);
   padding: 4px 7px;
   font-size: 9.5px;
@@ -3007,7 +3011,7 @@ img.trainer-ava,
 }
 
 .trainer-contact-card {
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 14px;
   background: var(--card);
   margin-top: 12px;
@@ -3040,8 +3044,8 @@ img.trainer-ava,
 
 .fit-item-ui.sel-pkg {
   border-color: var(--orange);
-  background: linear-gradient(120deg, var(--lime-soft), var(--card) 60%);
-  box-shadow: 0 0 0 1px rgb(183 255 42 / 16%);
+  background: linear-gradient(120deg, var(--accent-soft), var(--card) 60%);
+  box-shadow: 0 0 0 1px rgb(255 107 0 / 16%);
 }
 
 .fit-item-ui.sel-pkg strong {
@@ -3089,7 +3093,7 @@ img.trainer-ava,
 .trainer-day-strip button.on {
   border-color: var(--orange);
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
 }
 
 .trainer-day-strip button.on small {
@@ -3155,11 +3159,11 @@ img.trainer-ava,
 
 @keyframes trainerAvatarPulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgb(183 255 42 / 18%);
+    box-shadow: 0 0 0 0 rgb(255 107 0 / 18%);
   }
 
   50% {
-    box-shadow: 0 0 0 8px rgb(183 255 42 / 7%);
+    box-shadow: 0 0 0 8px rgb(255 107 0 / 7%);
   }
 }
 
@@ -3182,7 +3186,7 @@ img.trainer-ava,
   }
 
   .ppa-action {
-    @apply bg-ppa-lime text-[#11180c];
+    @apply bg-ppa-orange text-[#1a0d00];
   }
 }
 
@@ -3212,8 +3216,8 @@ img.trainer-ava,
 
 .plan-tabs button.on {
   background: var(--brand-orange);
-  color: #fff;
-  font-weight: 600;
+  color: var(--on-orange);
+  font-weight: 700;
 }
 
 .pkg-block {
@@ -3352,10 +3356,10 @@ img.trainer-ava,
   display: flex;
   align-items: center;
   gap: 5px;
-  border: 1px solid rgb(255 106 0 / 45%);
+  border: 1px solid rgb(255 107 0 / 45%);
   border-top: 0;
   border-radius: 0 0 12px 12px;
-  background: rgb(255 106 0 / 14%);
+  background: rgb(255 107 0 / 14%);
   color: var(--brand-orange);
   padding: 7px 14px;
   font-family: var(--font-inter), var(--font-aura), sans-serif;
@@ -3367,13 +3371,13 @@ img.trainer-ava,
 
 .extra-toggle.standalone {
   margin-top: 8px;
-  border-top: 1px solid rgb(255 106 0 / 45%);
+  border-top: 1px solid rgb(255 107 0 / 45%);
   border-radius: 12px;
 }
 
 .extra-toggle.open {
   border-radius: 0;
-  background: rgb(255 106 0 / 24%);
+  background: rgb(255 107 0 / 24%);
 }
 
 .extra-toggle.standalone.open {
@@ -3390,7 +3394,7 @@ img.trainer-ava,
 }
 
 .extra-panel {
-  border: 1px solid rgb(255 106 0 / 28%);
+  border: 1px solid rgb(255 107 0 / 28%);
   border-top: 0;
   border-radius: 0 0 12px 12px;
   background: #17171b;
@@ -3801,7 +3805,7 @@ img.trainer-ava,
   width: 100%;
   border: 0;
   border-top: 1px solid var(--line);
-  background: rgb(255 106 0 / 12%);
+  background: rgb(255 107 0 / 12%);
   color: var(--brand-orange);
   padding: 11px;
   font-weight: 700;
@@ -3910,7 +3914,7 @@ img.trainer-ava,
 .fyg-row .fyg-slot.create {
   border-style: dashed;
   border-left-style: solid;
-  background: rgb(255 106 0 / 6%);
+  background: rgb(255 107 0 / 6%);
 }
 
 .fyg-screen-head {
@@ -3956,7 +3960,7 @@ img.trainer-ava,
 .group-need {
   flex: 0 0 auto;
   border-radius: 7px;
-  background: rgb(255 106 0 / 14%);
+  background: rgb(255 107 0 / 14%);
   color: var(--brand-orange);
   padding: 3px 8px;
   font-size: 10.5px;
@@ -3997,7 +4001,7 @@ img.trainer-ava,
   border: 0;
   border-radius: 10px;
   background: var(--brand-orange);
-  color: #fff;
+  color: var(--on-orange);
   padding: 8px 14px;
   font-size: 12px;
   font-weight: 700;
@@ -4031,7 +4035,7 @@ img.trainer-ava,
   position: relative;
   overflow: hidden;
   margin-bottom: 12px;
-  border: 1px solid rgb(255 106 0 / 70%);
+  border: 1px solid rgb(255 107 0 / 70%);
   border-radius: 16px;
   background: linear-gradient(120deg, #1c1206, #141417 60%);
   padding: 16px 18px;
@@ -4550,7 +4554,7 @@ img.trainer-ava,
   width: 100%;
   max-height: calc(100dvh - 32px);
   overflow: hidden;
-  border: 1px solid var(--lime-line);
+  border: 1px solid var(--accent-line);
   border-radius: 18px;
   background: #111315;
   padding: 18px;

@@ -79,15 +79,20 @@ async function issueQr(req: NextRequest, userId: number, purpose: z.infer<typeof
     width: 220,
     errorCorrectionLevel: "M",
   });
-  return secureResponse(NextResponse.json({ svg, expiresIn: ttl, title: ref.title, verifyUrl }));
+  // refreshIn: the screen counts down 20 s (00:20 → 00:00) and asks for a new QR; the code itself is
+  // accepted a few seconds longer so one scanned at the last second still reaches the server in time.
+  return secureResponse(NextResponse.json({ svg, expiresIn: ttl, refreshIn: QR_REFRESH_SECONDS, title: ref.title, verifyUrl }));
 }
 
 async function resolveRef(req: NextRequest, userId: number, purpose: z.infer<typeof purposeSchema>): Promise<RefCheck | null> {
   if (purpose === "member") {
+    // A chosen package (สแกน › เมมเบอร์ lists each one), else the package that lasts longest.
+    const membershipId = Number(req.nextUrl.searchParams.get("membershipId") || 0);
+    const chosen = Number.isSafeInteger(membershipId) && membershipId > 0;
     const membership = (
       await query<{ id: number; planName: string }>(
-        `SELECT id, plan_name planName FROM memberships WHERE user_id = ? AND status = 'active' AND starts_at <= NOW() AND ends_at > NOW() AND ${MEMBERSHIP_NOT_PAUSED} ORDER BY ends_at DESC LIMIT 1`,
-        [userId],
+        `SELECT id, plan_name planName FROM memberships WHERE user_id = ? AND status = 'active' AND starts_at <= NOW() AND ends_at > NOW() AND ${MEMBERSHIP_NOT_PAUSED}${chosen ? " AND id = ?" : ""} ORDER BY ends_at DESC LIMIT 1`,
+        chosen ? [userId, membershipId] : [userId],
       )
     )[0];
     return membership ? { refId: String(membership.id), title: membership.planName } : null;
@@ -136,8 +141,13 @@ async function resolveRef(req: NextRequest, userId: number, purpose: z.infer<typ
   return payment ? { refId: payment.paymentNo, title: `Payment ${payment.paymentNo}` } : null;
 }
 
+// Dynamic QR (PPA app analysis V2, item 5): every access QR (package, booking, coupon, right or reward)
+// is replaced every 20 seconds, so a screenshot sent to someone else stops working almost at once.
+// Staff who previewed a code may still confirm it for two minutes (app/api/admin/qr/verify).
+const QR_REFRESH_SECONDS = 20;
+const QR_GRACE_SECONDS = 5;
+
 function ttlSeconds(purpose: z.infer<typeof purposeSchema>) {
-  if (purpose === "member") return 30;
-  if (purpose === "booking") return 60;
-  return 120;
+  if (purpose === "payment") return 120;
+  return QR_REFRESH_SECONDS + QR_GRACE_SECONDS;
 }

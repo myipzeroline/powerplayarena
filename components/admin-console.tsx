@@ -10,6 +10,7 @@ import { AdminRank } from "@/components/admin-rank";
 import { AdminBigScreen } from "@/components/admin-bigscreen";
 import { AdminClasses } from "@/components/admin-classes";
 import { AdminPromotions } from "@/components/admin-promotions";
+import { AdminGroups } from "@/components/admin-groups";
 import { AdminSportRates } from "@/components/admin-sport-rates";
 import { AdminFeedbackProvider, useAdminFeedback } from "@/components/admin-feedback";
 import { AdminNotice } from "@/components/admin-notice";
@@ -22,6 +23,7 @@ import {
   ScanLine, ScrollText, Search, Server, ShieldCheck, Ticket, Trophy, Tv, UserCog, UserRound, Users, X, type LucideIcon,
   CalendarClock,
   Gift,
+  UsersRound,
 } from "lucide-react";
 import { canAccessSection, canViewSlips } from "@/lib/admin-permissions";
 import { AdminDashboard } from "@/components/admin-dashboard";
@@ -211,6 +213,7 @@ const copy = {
     bigscreen: "จอยักษ์ (Big Screen)",
     classes: "คลาสและตารางเรียน",
     promotions: "โปรโมชัน",
+    groups: "ก๊วน",
     trainers: "เทรนเนอร์",
     content: "App Content",
     audit: "ตรวจสอบระบบ",
@@ -583,6 +586,7 @@ const copy = {
     bigscreen: "Big Screen",
     classes: "Classes",
     promotions: "Promotion",
+    groups: "Groups",
     trainers: "Trainers",
     content: "App Content",
     audit: "Audit",
@@ -924,6 +928,7 @@ const tabs = [
   ["rank", "Buffet Rank", "rank", Trophy],
   ["classes", "Classes", "classes", CalendarClock],
   ["promotions", "Promotion", "promotions", Gift],
+  ["groups", "Groups", "groups", UsersRound],
   ["bigscreen", "Big Screen", "bigscreen", Tv],
   ["scanner", "Scan QR", "scanner", ScanLine],
   ["trainers", "Trainers", "trainers", Dumbbell],
@@ -940,7 +945,7 @@ type AdminNavGroup = { labelTh: string; labelEn: string; items: AdminTab[] };
 const reportSectionIds = ["overview", "finance", "cashup", "bookings", "members", "coupons", "trainers", "courts", "engagement", "audit"] as const;
 const adminNavGroups: AdminNavGroup[] = [
   { labelTh: "ภาพรวม", labelEn: "Overview", items: ["dashboard"] },
-  { labelTh: "งานบริการหลัก", labelEn: "Core Operations", items: ["bookings", "rank", "classes", "scanner", "members", "trainers", "coupons", "promotions", "content", "bigscreen"] },
+  { labelTh: "งานบริการหลัก", labelEn: "Core Operations", items: ["bookings", "rank", "classes", "scanner", "members", "groups", "trainers", "coupons", "promotions", "content", "bigscreen"] },
   { labelTh: "รายงานและวิเคราะห์", labelEn: "Reports & Analytics", items: ["reports", "analysis"] },
   { labelTh: "ทีมงานและสิทธิ์", labelEn: "Team & Access", items: ["staff", "roles"] },
   { labelTh: "ระบบและความปลอดภัย", labelEn: "System & Security", items: ["audit", "security", "system"] },
@@ -957,6 +962,7 @@ function pageDescription(tab: AdminTab, lang: Lang) {
       bigscreen: "ผังรายการถ่ายทอดสดบนจอยักษ์ วันนี้/พรุ่งนี้ พร้อมโซนจอ",
       classes: "คลาส HYROX · Pilates · Airfit · Service Class เวลาเรียน ที่รับ ผู้สอน ห้อง ตารางรายสัปดาห์ และรายชื่อผู้จองแต่ละรอบ",
       promotions: "ดีลประจำสัปดาห์ แพ็กเกจราคา Member และรายชื่อสมาชิก PPA สำหรับยืนยัน OTP",
+      groups: "ก๊วนที่สมาชิกสร้าง รูป คำอธิบาย สมาชิก การปิดก๊วน และ Coin ของก๊วนที่รอรับที่เคาน์เตอร์",
       trainers: "จัดการโปรไฟล์ รูปภาพ ราคา และสถานะเทรนเนอร์ของสปอร์ตคอมเพล็กซ์",
       content: "จัดการ banner, promotion, class schedule, live TV, membership และ screen จาก prototype",
       coupons: "ตรวจสอบคูปอง หมวดหมู่ ราคา และการใช้งาน",
@@ -977,6 +983,7 @@ function pageDescription(tab: AdminTab, lang: Lang) {
       bigscreen: "Program guide of the big screens for today and tomorrow, with the screen zone.",
       classes: "HYROX · Pilates · Airfit · Service Class: times, places, instructors, rooms, the weekly timetable and who booked each class time.",
       promotions: "Weekly deals, Member-price packages and the PPA member list for the OTP check.",
+      groups: "Groups made by members: photos, descriptions, members, closing a group and group Coins waiting at the counter.",
       trainers: "Manage trainer profiles, photos, prices, and active status.",
       content: "Manage banners, promotions, class schedules, live TV, membership, and prototype screens.",
       coupons: "Review coupons, categories, pricing, and usage.",
@@ -1244,6 +1251,7 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
           {tab === "bigscreen" && <AdminBigScreen lang={lang} />}
           {tab === "classes" && <AdminClasses lang={lang} />}
           {tab === "promotions" && <AdminPromotions lang={lang} />}
+          {tab === "groups" && <AdminGroups lang={lang} />}
           {tab === "trainers" && (
             <TrainerManager
               adminKey={adminKey}

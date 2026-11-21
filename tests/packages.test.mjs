@@ -466,7 +466,7 @@ test("create stores owner as first member and rejects past playAt", async () => 
   const playAt = bangkokLocal(2 * 86_400_000);
   const response = await groupRoute("app/api/groups/route.ts", { sportSlug: "badminton", name: "Evening", levelName: "มือใหม่", maxPlayers: 6, playAt }, conn).POST(new Request("http://localhost/api/groups", { method: "POST" }));
   assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), { ok: true, groupId: 55 });
+  assert.deepEqual(await response.json(), { ok: true, groupId: 55, added: 0 });
   const [groupSql, groupParams] = conn.statements.find(([sql]) => sql.startsWith("INSERT INTO groups_clubs"));
   assert.match(groupSql, /max_players, play_at/);
   assert.deepEqual(groupParams, [2, 3, "Evening", "มือใหม่", 6, `${playAt.replace("T", " ")}:00`, null]);
@@ -479,7 +479,9 @@ test("group listing reports players, open spots and the caller's membership", as
   const { listGroups } = load("lib/groups.ts", { "@/lib/db": { query: async (sql, params) => { seen = [sql, params]; return []; } } });
   await listGroups(2, 500);
   assert.match(seen[0], /COUNT\(\*\) FROM group_members gm WHERE gm\.group_id = g\.id\) memberCount/);
-  assert.match(seen[0], /g\.play_at IS NULL OR g\.play_at > NOW\(\) - INTERVAL 1 HOUR/);
+  // PPA app analysis V2: a group is a standing group, listed until it is closed, whatever its last play time.
+  assert.match(seen[0], /WHERE g\.status = 'active' ORDER BY/);
+  assert.doesNotMatch(seen[0], /play_at > NOW\(\)/);
   assert.match(seen[0], /LIMIT 50$/);
   assert.deepEqual(seen[1], [2, 2]);
 });
@@ -761,11 +763,12 @@ test("year-based plan names grant whole years when metadata is missing", () => {
   assert.equal(legacyMembershipMonths("Gold 5 ปี"), 1, "beyond the 36-month cap falls back to the safe default");
 });
 
-test("home Find Your Game lists open groups before full ones", async () => {
+test("group lists put the member's own groups first, then groups with places", async () => {
   let seen;
   const { listGroups } = load("lib/groups.ts", { "@/lib/db": { query: async (sql) => { seen = sql; return []; } } });
   await listGroups(2, 12);
-  assert.match(seen, /ORDER BY \(SELECT COUNT\(\*\) FROM group_members gm2 WHERE gm2\.group_id = g\.id\) >= g\.max_players, g\.play_at IS NULL, g\.play_at/);
+  assert.match(seen, /ORDER BY joined DESC, \(SELECT COUNT\(\*\) FROM group_members gm2 WHERE gm2\.group_id = g\.id\) >= g\.max_players, g\.created_at DESC/);
+  assert.doesNotMatch(readFileSync("app/api/groups/join/route.ts", "utf8"), /play_at > NOW\(\) - INTERVAL 1 HOUR/, "a standing group can be joined after its last play time");
 });
 
 test("pause length follows the admin limit and the message does not hard-code 60 days", async () => {

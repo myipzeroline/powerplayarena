@@ -695,3 +695,83 @@ Back up, run `npm run db:init` on staging (check `SHOW WARNINGS`), then producti
 3. Review the Service Class timetable (seeded from the document's sample) and instructors in Classes.
 4. Pilates/Airfit private classes list trainers whose role or specialties mention "pilates"/"airfit";
    add those words to the instructors in Trainers (no Airfit instructor is set up yet, so all are listed).
+
+## Release 2026-11-19: PPA app analysis V2 — the LINE app like the PPA app (items 1–5)
+
+Implements "รายงานผลการตรวจสอบและเปรียบเทียบระบบ PPA App กับ LineOA (หัวข้อ 1 ถึง 5)" (14 pages): เลือกแพ็กเกจ,
+ก๊วน with the daily group ranking, the user guide, Find Your Game, scanning in, and the PPA colours. Decisions are
+in `docs/superpowers/plans/2026-11-19-ppa-app-analysis-v2.md`.
+
+**1. Database migration (required before the new build)**
+
+Back up (`npm run db:backup`), run `npm run db:init` on staging (check `SHOW WARNINGS`), then production, then
+deploy the build. The new build reads the new columns, so deploying it first breaks opening the member app.
+It adds:
+
+- `users.guide_version`: the guide version a member finished or skipped.
+- `groups_clubs.photo_url`: the group photo.
+- Insert-only Buffet Rank rooms for Pickleball: มือใหม่ on สนาม 6 (on) and พอตัว on สนาม 5 (off), 100 ฿ per
+  player, 12 places, at least 4, 18:00–20:00 and 20:00–22:00.
+
+Group photos are saved in `public/uploads/groups` like trainer photos: keep the folder across releases and include
+it in backups. `public/uploads/` is now ignored by git.
+
+**2. What members see**
+
+- **Colours:** PPA orange #FF6B00 on charcoal everywhere (it was lime green). Text on orange is near-black
+  (6.9:1); descriptions on dark cards are #CCCCCC.
+- **เลือกแพ็กเกจ** (สมาชิกของฉัน › แพ็กเกจของฉัน, rich menu แพ็กเกจ): Monthly · Time · Coupon · ต่ออายุ. Monthly
+  starts with the green card "Fitness (12 เดือน) คุ้มสุด 19,200 ฿ (เฉลี่ย 1,600 ฿ / เดือน)", its three perks and
+  "เลือกแพ็กเกจนี้"; Coupon shows each pack as a card with a green [+] (BEST SELLER, Extra) and "ข้อมูลการใช้งาน"
+  (one voucher per entry, one per friend, how long each pack lasts, renewal). GYMNOS › Fitness keeps its own
+  Package · Coupon page.
+- **ก๊วน** (sport page › ก๊วน): "+ สร้างกลุ่มก๊วน", "🏆 อันดับก๊วนประจำวัน", my groups, the club's other groups and
+  the five group rules. Creating a group: photo (shrunk on the phone), name, description, four level buttons
+  (🌱 มือใหม่ · 🏸 หน้าบ้าน · 💪 พอตัว · 🔥 แข่งขัน) and members added by member ID (they are told and can leave).
+  Play times and head counts are not on the form: the owner books a court for the group and every member is
+  told the time once it is paid. A group stays listed until it is closed (it used to disappear an hour after
+  its play time). Group page: photo, level, description, members, the courts booked for the group (members
+  only); the owner adds or removes members, changes the photo, books a court or closes the group; others join
+  or leave.
+- **🏆 อันดับก๊วนวันนี้:** today's top three groups of the sport (groups whose owner has a paid court booking of
+  the sport today, most members first). The day's No. 1 (and groups that played three days in a row) earn
+  Coins once the day is over; each member gets "🎁 รับ Coin", a QR valid 30 days that staff scan at the counter.
+- **คู่มือการใช้งาน:** ten steps in PPA orange with an emoji each, step number and dots (welcome, member card,
+  Quick Booking, Buffet Rank, groups, GYMNOS, Coins, swipe left = back, scan, ready). It opens by itself once
+  per member (on any phone) and from Profile › คู่มือการใช้งาน or Help at any time. Swiping left goes back one
+  page. Quick Booking lists the sports the member books most often first. Profile has "แลกรางวัล".
+- **Find Your Game** (home): the Buffet Rank and Open Run sessions of every sport (badminton, basketball Open Run,
+  pickleball) that can be joined or are being played, with LIVE and what each needs ("ขาดคู่ตีเบิ้ลอีก 1 คน",
+  "เหลือ 2 ที่เท่านั้น", "เปิดรับเพิ่มอีก 4 คน"). A card opens the sport's Buffet Rank / Open Run tab on that room
+  and time (join, players, pairs, today's winners). บริการเพิ่มเติม › Find Your Game lists every session and the
+  member's groups.
+- **สแกนเข้าใช้บริการ:** tabs เมมเบอร์ (packages in force and time passes; a paused package says until when) and
+  คูปอง (each voucher with uses left and expiry; one is used per scan). "QR สแกนเข้า" shows the right, the QR,
+  "QR ใช้ได้อีก 00:20 → 00:00" with a bar and a new QR at 00:00 (none while the phone screen is off). Without a
+  right the page says so in readable text, with "ซื้อแพ็กเกจ" / "ซื้อคูปอง".
+- Every access QR (package, booking, coupon, right, reward, group Coins) is now replaced every 20 seconds and
+  accepted for 25 (booking QRs were 60 s, coupons and rights 120 s). Staff may still confirm a previewed QR for
+  two minutes, as before.
+
+**3. Back office**
+
+- **ก๊วน** (members.manage): search by group, owner or member ID, by sport and status; totals (open groups, with a
+  photo, Coins waiting at the counter); a group's members, awards and who has received the Coins; remove a photo
+  or description (the owner is told), take a member out, close or reopen a group. Every action is in Audit.
+- **Scan QR:** a group Coin QR shows "Coin รางวัลก๊วน" and "+N Coin"; "ให้ N Coin เข้ากระเป๋าสมาชิก" adds them to the
+  member's wallet with a ledger row and a notification.
+- **Buffet Rank:** the Pickleball rooms (price, places, times, court) are edited here. **ควรเพิ่มอะไร** lists groups.
+
+**4. Scheduled job**
+
+`POST /api/cron/run` still settles yesterday's group awards; they now become claims instead of being added to the
+wallet. Where no cron job runs, opening the group ranking settles the last three days (at most once a minute).
+
+**5. Before opening**
+
+1. Run the migration above on staging, then production.
+2. The group rules 1–2 (6 players per court, 2 more at +50% each, over 8 another court) are shown as in the PPA app:
+   the +50% is collected at the counter and another court is booked with "สนามไหนก็ได้". Charging it in the app
+   needs the owner to confirm the basis (+50% of the hourly court price per extra player, or of a player's share).
+3. Review the Pickleball rooms and switch on พอตัว if it runs.
+4. Tell the counter that group Coins are now handed over by scanning the member's "🎁 รับ Coin" QR.

@@ -2,7 +2,6 @@
 import Image from "next/image";
 import { Bell, House, Dumbbell, QrCode, CalendarDays, UserRound, ChevronLeft, ChevronRight, Pause, Play, Wallet } from "lucide-react";
 import { safeImageSource } from "@/lib/media";
-import { qrErrorKey } from "@/lib/qr-presentation";
 import { bangkokToday, type AvailabilityStatus } from "@/lib/court-availability";
 import { AdminDialog } from "@/components/admin-dialog";
 import { clearMemberCache, readMemberCache, writeMemberCache } from "@/lib/member-cache";
@@ -11,13 +10,16 @@ import { t, localeTag, localizedContent, courtName } from "@/lib/i18n";
 import { LanguageSwitcher, MemberLocaleSync, useMemberLocale } from "@/components/language-switcher";
 import { Empty, LoadingNote, money, SectionTitle, Spinner, Top } from "@/components/member-ui";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/member-confirm";
-import { CouponPacks, PackagePlansScreen, type PlanTab, type RenewTab } from "@/components/member-packages";
+import { CouponCards, CouponUsageInfo, PackagePlansScreen, type PlanTab, type RenewTab } from "@/components/member-packages";
 import { MyCouponList } from "@/components/member-coupons";
-import { FindYourGameRow, GroupsScreen, type NewGroup } from "@/components/member-groups";
+import { FindYourGameRow, FindYourGameScreen, GroupCreateScreen, GroupDetailScreen, GroupRankingScreen, claimLabel, type CoinClaim, type NewGroup } from "@/components/member-groups";
+import { QrPass, ScanHub, type AccessQr, type ScanTab } from "@/components/member-scan";
+import { GUIDE_VERSION, guideSteps, isBackSwipe, MemberGuide } from "@/components/member-guide";
+import { sportsByUse, type LiveFeed, type LiveGame } from "@/lib/find-your-game";
 import { GymnosHub, type GymnosTarget } from "@/components/gymnos-hub";
 import { WalletPanel } from "@/components/member-wallet";
 import { SportScreen, type CourtBookingRequest } from "@/components/member-sport";
-import type { RankJoin } from "@/components/member-rank";
+import type { RankFocus, RankJoin } from "@/components/member-rank";
 import { BigScreenBanner, BigScreenScreen } from "@/components/member-bigscreen";
 import { ClassServiceScreen, type ClassReserve, type ClassService, type ClassView } from "@/components/member-classes";
 import { nextDateOn, TimetableScreen, type TimetablePick } from "@/components/member-timetable";
@@ -38,7 +40,6 @@ import { richMenuScreens as deepLinkScreens, screenFromSearch } from "@/lib/rich
 import type { Booking, Bootstrap, ContentItem, Coupon, Group, Screen, Sport, Trainer, TrainerPackage, TrainerScheduleDay } from "@/components/member-types";
 
 import liff from "@line/liff";
-import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
 type Slot = {
@@ -51,20 +52,8 @@ type Slot = {
   status: AvailabilityStatus;
 };
 
-type AppPack = { contentId?: number; key: string; icon: string; name: string; price: number; desc: string; screen?: Screen };
 type PendingItem = { title: string; amount: number; back: Screen; save?: "coupon" | "topup" | "class" | "membership" | "pause" | "renewal"; couponId?: number; contentId?: number; trainerId?: number; trainerPackage?: string; itemType?: string; membershipId?: number; pauseStart?: string; pauseDays?: number; userCouponId?: number };
 type CheckoutTarget = { booking: Booking | null; item: PendingItem | null };
-
-type QrPayload = {
-  svg: string;
-  expiresIn: number;
-  title: string;
-};
-
-type AccessQr =
-  | { purpose: "member"; title?: string }
-  | { purpose: "coupon"; couponId: number; title?: string }
-  | { purpose: "entitlement"; entitlementId: number; title?: string };
 
 type TabIcon = "home" | "trainer" | "scan" | "history" | "profile";
 
@@ -78,7 +67,7 @@ const tabs: [Screen, TabIcon, string][] = [
 
 const richMenuScreens: readonly Screen[] = deepLinkScreens;
 const managedPrototypeScreens: Screen[] = [
-  "orprofile", "kuanprofile", "groupcreate", "groupdetail", "groupchat", "groupranking", "kuanvote", "kuanresult", "kuanredeem", "playerprofile", "coinshop", "kuanroster", "kuanpairs",
+  "orprofile", "kuanprofile", "groupchat", "kuanvote", "kuanresult", "kuanredeem", "playerprofile", "coinshop", "kuanroster", "kuanpairs",
   "svcdetail", "pilprivate", "pilgroup", "promo", "tennis", "basketball", "volleyball", "classhub", "bookings", "editprofile", "payscan", "pool", "classes",
   "walletpay", "linkwallet", "linkbank", "visits", "personal", "notisettings", "qr", "scanqr",
 ];
@@ -110,7 +99,7 @@ const statIcons: Record<string, string> = {
   Unread: "🔔",
 };
 
-const entitlementLabels: Record<string, string> = { time_pass: "บัตรผ่าน Time", class: "คลาส", trainer: "เทรนเนอร์", reward: "รางวัล", coupon: "คูปอง", membership: "แพ็กเกจ" };
+const entitlementLabels: Record<string, string> = { time_pass: "บัตรผ่าน Time", class: "คลาส", trainer: "เทรนเนอร์", reward: "รางวัล", coupon: "คูปอง", membership: "แพ็กเกจ", group_coin: "Coin ก๊วน" };
 
 function entitlementLabel(type: string) {
   return entitlementLabels[type] || "สิทธิ์";
@@ -203,10 +192,24 @@ function MemberApp() {
   // One id per checkout: a retried or double-tapped payment replays instead of charging twice.
   const [checkoutId, setCheckoutId] = useState("");
   const [accessQr, setAccessQr] = useState<AccessQr>({ purpose: "member" });
+  // สแกน: the Member / Coupon tab, and where "QR สแกนเข้า" goes back to.
+  const [scanTab, setScanTab] = useState<ScanTab | null>(null);
+  const [qrBack, setQrBack] = useState<Screen>("scan");
+  // Find Your Game: Buffet Rank / Open Run sessions of every sport (GET /api/rank/live).
+  const [liveFeed, setLiveFeed] = useState<LiveFeed | null>(null);
+  // The sport page opens on a tab ("rank" from Find Your Game, "groups" from a group page) and time.
+  const [sportTab, setSportTab] = useState<string | undefined>(undefined);
+  const [rankFocus, setRankFocus] = useState<RankFocus | undefined>(undefined);
+  // Group pages: the sport of the create / ranking page, the open group and where it goes back to.
+  const [groupSport, setGroupSport] = useState<Sport | null>(null);
+  const [groupId, setGroupId] = useState<number | null>(null);
+  const [groupBack, setGroupBack] = useState<Screen>("courts");
+  const [groupRevision, setGroupRevision] = useState(0);
+  const [fitnessTab, setFitnessTab] = useState<PlanTab>("package");
+  const guideOpened = useRef(false);
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [lastPaymentStatus, setLastPaymentStatus] = useState<"paid" | "created">("paid");
-  const qrSeconds = 20;
   const [selectedTrainer, setSelectedTrainer] = useState<Trainer | null>(null);
   const [trainerDetail, setTrainerDetail] = useState(false);
   const [myTrainerSlug, setMyTrainerSlug] = useState("");
@@ -234,7 +237,7 @@ function MemberApp() {
   const requireLine = process.env.NEXT_PUBLIC_REQUIRE_LINE === "true" || process.env.NODE_ENV === "production";
   // Startup steps that use the latest state without restarting the effects below.
   const onSignedIn = useEffectEvent((member: string) => showSaved(member));
-  const onLineReady = useEffectEvent(() => Promise.all([refresh(), loadCoupons(), loadScreenPrograms()]));
+  const onLineReady = useEffectEvent(() => Promise.all([refresh(), loadCoupons(), loadScreenPrograms(), loadLive()]));
 
   useEffect(() => {
     async function bootLine() {
@@ -279,16 +282,67 @@ function MemberApp() {
     });
   }, [lineReady, requireLine]);
 
-  // Keep Find Your Game counts live while the slots are on screen.
+  // Keep Find Your Game places live while they are on screen (Buffet Rank / Open Run of every sport).
   const hasData = Boolean(data);
   useEffect(() => {
     if (!hasData || !["home", "groups"].includes(screen)) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      api<{ groups: Group[] }>("/api/groups").then((res) => setData((current) => (current ? { ...current, groups: res.groups } : current))).catch(() => {});
+      void loadLive();
+      if (screen === "groups") api<{ groups: Group[] }>("/api/groups").then((res) => setData((current) => (current ? { ...current, groups: res.groups } : current))).catch(() => {});
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [hasData, screen]);
+
+  // The guide opens by itself once per version, on the home screen of a fresh (not saved) load, after
+  // the privacy policy has been answered (users.guide_version, components/member-guide.tsx).
+  useEffect(() => {
+    if (!data || fromCache || guideOpened.current || screen !== "home" || tutorial > 0) return;
+    if (data.guideVersion === GUIDE_VERSION || needsConsent(privacyPolicy((data.contentItems || []).map(localizedContent)), data.consent)) return;
+    guideOpened.current = true;
+    const timer = window.setTimeout(() => setTutorial(1), 600);
+    return () => window.clearTimeout(timer);
+  }, [data, fromCache, screen, tutorial]);
+
+  // Swipe left (straight or slanted) goes back one screen, as the guide teaches: the page's own back
+  // button when it has one, else home. Not on carousels and other side-scrolling rows, not in forms and
+  // not while a dialog or the guide is open.
+  const swipeBack = useEffectEvent(() => {
+    // Never while a payment or booking is being sent (its screen has no way back then).
+    if (busy || screen === "home" || document.querySelector("dialog[open], .tut-overlay")) return;
+    const back = document.querySelector<HTMLButtonElement>(".phone > .content .top .back-btn");
+    if (back) back.click();
+    else go("home");
+  });
+  useEffect(() => {
+    if (!hasData) return;
+    const content = document.querySelector<HTMLElement>(".phone > .content");
+    if (!content) return;
+    let start: { x: number; y: number; at: number } | null = null;
+    const sideways = (node: Element | null) => {
+      for (let element = node; element && element !== content; element = element.parentElement) {
+        if (element.matches("input, textarea, select, [contenteditable='true'], .ad-carousel, .no-swipe-back")) return true;
+        const style = window.getComputedStyle(element);
+        if (/(auto|scroll)/.test(style.overflowX) && element.scrollWidth > element.clientWidth + 2) return true;
+      }
+      return false;
+    };
+    const onStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      start = event.touches.length === 1 && touch && !sideways(event.target as Element) ? { x: touch.clientX, y: touch.clientY, at: Date.now() } : null;
+    };
+    const onEnd = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      if (start && touch && isBackSwipe(touch.clientX - start.x, touch.clientY - start.y, Date.now() - start.at)) swipeBack();
+      start = null;
+    };
+    content.addEventListener("touchstart", onStart, { passive: true });
+    content.addEventListener("touchend", onEnd, { passive: true });
+    return () => {
+      content.removeEventListener("touchstart", onStart);
+      content.removeEventListener("touchend", onEnd);
+    };
+  }, [hasData]);
 
   // The big screen guide changes during the day: refresh it every minute on the home and guide screens.
   useEffect(() => {
@@ -302,7 +356,6 @@ function MemberApp() {
   const policy = privacyPolicy(appContent);
   const consentDue = Boolean(data) && !["splash", "login"].includes(screen) && needsConsent(policy, data?.consent);
   const managedSlides = contentByType(appContent, "home_slide");
-  const servicePackages = contentByType(appContent, "service_package");
 
 
   useEffect(() => {
@@ -388,6 +441,15 @@ function MemberApp() {
     setCouponStore(res.coupons);
   }
 
+  async function loadLive() {
+    try {
+      setLiveFeed(await api<LiveFeed>("/api/rank/live"));
+    } catch {
+      // Optional: Find Your Game says nothing is open and links to the full list.
+      setLiveFeed((current) => current || { games: [], sports: [] });
+    }
+  }
+
   async function loadScreenPrograms() {
     try {
       const res = await api<{ programs: ScreenProgram[] }>("/api/screen-programs");
@@ -398,14 +460,75 @@ function MemberApp() {
   }
 
   // Pilates and Airfit are class pages (coupons and a weekly schedule), not courts.
-  function pickSport(sport: Sport) {
+  function pickSport(sport: Sport, tab?: string, focus?: RankFocus) {
     if (sport.slug === "pilates" || sport.slug === "airfit") {
       go(sport.slug);
       return;
     }
     setSelectedSport(sport);
     setSelectedSlot(null);
+    setSportTab(tab);
+    setRankFocus(focus);
     go(sport.requiresBooking ? "courts" : "summary");
+  }
+
+  // Find Your Game: the sport's Buffet Rank / Open Run tab on the room, day and time of the card.
+  function openGame(game: LiveGame) {
+    const sport = data?.sports.find((item) => item.slug === game.sportSlug);
+    if (!sport) return;
+    pickSport(sport, "rank", { roomId: game.roomId, date: game.date, startsAt: game.startsAt });
+  }
+
+  function sportBySlug(slug: string | undefined) {
+    return data?.sports.find((item) => item.slug === slug) || null;
+  }
+
+  // Group pages open from the sport's ก๊วน tab (or Find Your Game) and go back there.
+  function openGroupCreate(sport: Sport) {
+    setGroupSport(sport);
+    go("groupcreate");
+  }
+
+  function openGroupRanking(sport: Sport) {
+    setGroupSport(sport);
+    go("groupranking");
+  }
+
+  function openGroup(id: number) {
+    setGroupBack(screen === "groupdetail" ? groupBack : screen);
+    setGroupId(id);
+    go("groupdetail");
+  }
+
+  function backToSportGroups(slug?: string) {
+    const sport = sportBySlug(slug) || groupSport || selectedSport;
+    if (!sport) { go("home"); return; }
+    setSelectedSport(sport);
+    setSportTab("groups");
+    setRankFocus(undefined);
+    go("courts");
+  }
+
+  // QR สแกนเข้า of one right, then back to where it was opened.
+  function openAccess(access: AccessQr, back: Screen = screen) {
+    setPendingBooking(null);
+    setAccessQr(access);
+    setQrBack(back === "scanqr" ? qrBack : back);
+    go("scanqr");
+  }
+
+  function openGuide() {
+    if (screen !== "home") go("home");
+    window.setTimeout(() => setTutorial(1), screen === "home" ? 0 : 250);
+  }
+
+  // Finished or skipped: the guide no longer opens by itself for this version, on any phone.
+  function closeGuide() {
+    setTutorial(0);
+    notice("🎉 พร้อมใช้งานแล้ว — ขอให้สนุกกับ PPA!");
+    if (data?.guideVersion === GUIDE_VERSION) return;
+    setData((current) => (current ? { ...current, guideVersion: GUIDE_VERSION } : current));
+    void api("/api/guide", { method: "POST", body: JSON.stringify({ version: GUIDE_VERSION }) }).catch(() => {});
   }
 
   // Sport page: the member chose a court (or "any court") and a time on the hourly grid.
@@ -535,10 +658,6 @@ function MemberApp() {
       cancelLabel: t("ยกเลิก"),
       onConfirm: () => void reserveClassNow(input, back),
     });
-  }
-
-  function selectClass(item: AppPack) {
-    startCheckout({ item: { contentId: item.contentId, title: `${item.icon} ${item.name}`, amount: item.price, back: item.screen || item.key as Screen, save: "class", itemType: contentTypeForPack(item) } });
   }
 
   function classScreenOf(program: Pick<ClassProgram, "service">): ClassService {
@@ -698,9 +817,7 @@ function MemberApp() {
       // hide the QR and invite a second redemption with a new request id).
       await refresh().catch(() => {});
       notice("แลกรางวัลสำเร็จ");
-      setPendingBooking(null);
-      setAccessQr({ purpose: "entitlement", entitlementId: result.entitlementId, title: result.title });
-      go("scan");
+      openAccess({ purpose: "entitlement", entitlementId: result.entitlementId, title: result.title, detail: t("ยื่น QR นี้ให้เจ้าหน้าที่ที่เคาน์เตอร์เพื่อรับรางวัล") }, "reward");
     } catch (error) {
       if (!keepRequestForRetry(error)) rewardAttempt.current = null;
       notice((error as Error).message);
@@ -838,9 +955,18 @@ function MemberApp() {
   }
 
   function openCouponQr(coupon: Coupon) {
-    setPendingBooking(null);
-    setAccessQr({ purpose: "coupon", couponId: coupon.id, title: coupon.name });
-    go("scan");
+    openAccess({ purpose: "coupon", couponId: coupon.id, title: coupon.name, detail: t("เหลือ {{value0}} ใบ · หมดอายุ {{value1}}", { value0: coupon.remainingUses ?? 0, value1: new Date(wallClockTime(coupon.expiresAt)).toLocaleDateString(localeTag(), { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }) }) });
+  }
+
+  function openBookingQr(booking: Booking) {
+    const no = bookingNo(booking);
+    if (!no) return;
+    openAccess({ purpose: "booking", bookingNo: no, title: booking.title, detail: t("เลขที่การจอง {{value0}}", { value0: no }) });
+  }
+
+  // Group Coins (lib/group-awards.ts): a one-use right whose QR staff scan; the Coins reach the wallet then.
+  function openCoinClaim(claim: CoinClaim) {
+    openAccess({ purpose: "entitlement", entitlementId: claim.entitlementId, title: t("🎁 รับ {{value0}} Coin · ก๊วน {{value1}}", { value0: claim.coins, value1: claim.groupName }), detail: `${claimLabel(claim)} · ${t("ยื่น QR นี้ให้เจ้าหน้าที่หน้าคลับเพื่อรับ Coin")}` });
   }
 
   // Monthly / Time packages: the server resolves price and grant terms from the catalog id.
@@ -872,6 +998,7 @@ function MemberApp() {
     try {
       await request();
       await refreshGroups();
+      setGroupRevision((value) => value + 1);
       notice(success);
       return true;
     } catch (error) {
@@ -883,12 +1010,41 @@ function MemberApp() {
     }
   }
 
-  function createGroup(input: NewGroup) {
-    const sport = data?.sports.find((item) => item.slug === input.sportSlug);
-    return groupAction(() => api("/api/groups", {
-      method: "POST",
-      body: JSON.stringify({ ...input, name: input.name.slice(0, 160), description: sport ? `สร้างจาก PPA App สำหรับ ${sport.name}` : undefined }),
-    }), "สร้างก๊วนสำเร็จ");
+  // สร้างกลุ่มก๊วน: the group first, then its photo (shrunk on the phone); a photo that fails to upload
+  // leaves the group made, and the owner can add the photo on the group page.
+  async function createGroup(input: NewGroup) {
+    if (busy) return false;
+    setBusy(true);
+    try {
+      const created = await api<{ groupId: number; added: number }>("/api/groups", {
+        method: "POST",
+        body: JSON.stringify({ sportSlug: input.sportSlug, name: input.name.slice(0, 160), levelName: input.levelName, description: input.description, memberCodes: input.memberCodes }),
+      });
+      let photoFailed = false;
+      if (input.photo) {
+        try {
+          const form = new FormData();
+          form.set("groupId", String(created.groupId));
+          form.set("file", new File([input.photo], "group.jpg", { type: input.photo.type || "image/jpeg" }));
+          const response = await fetch("/api/groups/photo", { method: "POST", body: form, cache: "no-store", signal: AbortSignal.timeout(30_000) });
+          photoFailed = !response.ok;
+        } catch {
+          photoFailed = true;
+        }
+      }
+      await refreshGroups().catch(() => {});
+      notice(photoFailed ? "สร้างก๊วนแล้ว แต่ยังอัปโหลดรูปไม่สำเร็จ ใส่รูปได้ที่หน้าก๊วน" : "สร้างก๊วนสำเร็จ");
+      setGroupBack("courts");
+      setGroupId(created.groupId);
+      setGroupRevision((value) => value + 1);
+      go("groupdetail");
+      return true;
+    } catch (error) {
+      notice((error as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
   const joinGroup = (group: Group) => groupAction(() => api("/api/groups/join", { method: "POST", body: JSON.stringify({ groupId: group.id }) }), "เข้าร่วมก๊วนแล้ว");
@@ -901,7 +1057,10 @@ function MemberApp() {
   }
 
   const leaveGroup = (group: Group) => groupAction(() => api("/api/groups/join", { method: "DELETE", body: JSON.stringify({ groupId: group.id }) }), "ออกจากก๊วนแล้ว");
-  const closeGroup = (group: Group) => groupAction(() => api(`/api/groups?id=${group.id}`, { method: "DELETE" }), "ปิดก๊วนแล้ว");
+  const closeGroup = async (group: Group) => {
+    // A closed group has no page any more: go back to the sport's groups.
+    if (await groupAction(() => api(`/api/groups?id=${group.id}`, { method: "DELETE" }), "ปิดก๊วนแล้ว") && screen === "groupdetail") backToSportGroups(group.sportSlug);
+  };
 
   async function cancelBooking(booking: Booking) {
     const no = bookingNo(booking);
@@ -1001,6 +1160,12 @@ function MemberApp() {
   const activeCouponTab = couponTab ?? (data.coupons.length || data.expiredCoupons.length ? "mine" : "buy");
   const otherCoupons = couponStore.filter((coupon) => parseMeta(coupon.metadata).tab !== "coupon");
   const selectedTrainerSchedule = selectedTrainer ? trainerSchedule(selectedTrainer) : [];
+  // Quick Booking: the sports this member books most often first (as the guide says).
+  const quickSports = sportsByUse(data.sports.filter((sport) => sport.requiresBooking), data.bookings);
+  const guide = guideSteps((liveFeed?.sports || []).map((sport) => t(sport.name)));
+  // สแกน opens on เมมเบอร์ when the member has a package or pass in force, else on คูปอง when they have one.
+  const hasMemberRight = Boolean(activeMembership) || data.entitlements.some((right) => right.entitlementType === "time_pass");
+  const activeScanTab: ScanTab = scanTab ?? (!hasMemberRight && data.coupons.length ? "coupon" : "member");
   const activeTrainerDay = selectedTrainerSchedule[Math.min(trainerDayIndex, Math.max(selectedTrainerSchedule.length - 1, 0))];
 
   return (
@@ -1051,11 +1216,11 @@ function MemberApp() {
 
               <BigScreenBanner programs={screenPrograms} now={now} onOpen={() => go("livetv")} />
 
-              <FindYourGameRow groups={data.groups} now={now} onOpen={() => go("groups")} onCreate={() => go("groups")} />
+              <FindYourGameRow feed={liveFeed} onOpen={openGame} onAll={() => go("groups")} />
 
               <div className="sec-head"><strong>{t("Quick Booking")}</strong></div>
               <div className="quick-booking-row">
-                {data.sports.filter((sport) => sport.requiresBooking).map((sport) => <button key={sport.slug} onClick={() => pickSport(sport)}><span aria-hidden="true">{sport.icon}</span><small>{t(sport.name)}</small></button>)}
+                {quickSports.map((sport) => <button key={sport.slug} onClick={() => pickSport(sport)}><span aria-hidden="true">{sport.icon}</span><small>{t(sport.name)}</small></button>)}
               </div>
               {!data.sports.length && <Empty text={t("ยังไม่มีบริการเปิดให้จอง")} />}
 
@@ -1068,12 +1233,12 @@ function MemberApp() {
               <div className="sec-head"><strong>{t("Statistics")}</strong></div>
               <div className="stat-row">
                 <div><strong>{upcomingBookings.length}</strong><small>{t("Bookings")}</small></div>
-                <div><strong>{data.groups.length}</strong><small>{t("Groups")}</small></div>
+                <div><strong>{data.groups.filter((group) => Number(group.joined) || Number(group.isOwner)).length}</strong><small>{t("Groups")}</small></div>
                 <div><strong>{data.coupons.length}</strong><small>{t("Coupons")}</small></div>
               </div>
 
               <div className="sec-head"><strong>{t("การจองครั้งถัดไป")}</strong><button className="home-text-action" onClick={() => go("mybooking")}>{t("ดูทั้งหมด")}</button></div>
-              {upcomingBookings[0] ? <BookingRow now={now} booking={upcomingBookings[0]} onClick={() => { setPendingBooking(upcomingBookings[0]); setAccessQr({ purpose: "member" }); go("scan"); }} /> : <Empty text={t("ยังไม่มีนัดหมายที่กำลังจะมาถึง")} />}
+              {upcomingBookings[0] ? <BookingRow now={now} booking={upcomingBookings[0]} onClick={() => openBookingQr(upcomingBookings[0])} /> : <Empty text={t("ยังไม่มีนัดหมายที่กำลังจะมาถึง")} />}
               <div className="sec-head"><strong>{t("บริการเพิ่มเติม")}</strong><button className="club-icon-button" title={t("การแจ้งเตือน")} aria-label={t("การแจ้งเตือน {{value0}} รายการใหม่", { value0: unreadCount })} onClick={() => go("notifications")}><Bell size={20} aria-hidden="true" /></button></div>
               <div className="svc-grid">{serviceShortcuts.map((item) => <button key={item.screen} onClick={() => go(item.screen)}><span aria-hidden="true">{item.icon}</span><div><strong>{t(item.title)}</strong><small>{t(item.text)}</small></div></button>)}</div>
             </div>
@@ -1115,11 +1280,13 @@ function MemberApp() {
               onBook={(request) => void bookCourt(request)}
               onJoinRank={askJoinRank}
               onOpenLevel={() => go("mystatus")}
-              onCreateGroup={createGroup}
-              onJoinGroup={joinGroup}
-              onLeaveGroup={askLeaveGroup}
-              onCloseGroup={askCloseGroup}
+              onCreateGroup={() => openGroupCreate(selectedSport)}
+              onGroupRanking={() => openGroupRanking(selectedSport)}
+              onOpenGroup={(group) => { setGroupSport(selectedSport); openGroup(group.id); }}
               onRefreshGroups={() => void refreshGroups().catch(() => {})}
+              initialTab={sportTab}
+              rankFocus={rankFocus}
+              onTabChange={(tab) => { setSportTab(tab); if (tab !== "rank") setRankFocus(undefined); }}
             />
           )}
 
@@ -1176,10 +1343,23 @@ function MemberApp() {
             </div>
           )}
 
-          {screen === "scan" && <ScanScreen data={data} booking={pendingBooking} accessQr={accessQr} qrSeconds={qrSeconds} onCheckin={() => go("checkin")} />}
+          {screen === "scan" && (
+            <ScanHub
+              data={data}
+              now={now}
+              tab={activeScanTab}
+              onTab={setScanTab}
+              onOpen={(access) => openAccess(access, "scan")}
+              onBuyPackage={() => openPlans("monthly", "scan")}
+              onBuyCoupon={() => openPlans("coupon", "scan")}
+              onVisits={() => go("checkin")}
+            />
+          )}
+
+          {(screen === "scanqr" || screen === "qr") && <QrPass key={JSON.stringify(accessQr)} access={accessQr} memberCode={data.user.memberCode} onBack={() => go(qrBack)} onBuy={() => openPlans(accessQr.purpose === "coupon" ? "coupon" : "monthly", "scan")} onVisits={() => go("checkin")} />}
 
           {screen === "checkin" && (
-            <VisitsScreen visits={data.visits} onBack={() => go("membership")} onShowQr={() => { setPendingBooking(null); setAccessQr({ purpose: "member" }); go("scan"); }} />
+            <VisitsScreen visits={data.visits} onBack={() => go("membership")} onShowQr={() => { setScanTab("member"); go("scan"); }} />
           )}
 
           {screen === "mybooking" && (
@@ -1191,7 +1371,7 @@ function MemberApp() {
               </div>
               <div className="booking-list">
                 {(bookingTab === "up" ? upcomingBookings : historyBookings).map((booking, index) => (
-                  <BookingRow now={now} key={`${bookingNo(booking)}-${index}`} booking={booking} onCancel={() => setCancelTarget(booking)} onClick={() => { setAccessQr({ purpose: "member" }); setPendingBooking(booking); go("scan"); }} />
+                  <BookingRow now={now} key={`${bookingNo(booking)}-${index}`} booking={booking} onCancel={() => setCancelTarget(booking)} onClick={() => openBookingQr(booking)} />
                 ))}
                 {!(bookingTab === "up" ? upcomingBookings : historyBookings).length && <div className="club-empty"><strong>{bookingTab === "up" ? t("ยังไม่มีรายการจองที่กำลังจะมาถึง") : t("ยังไม่มีประวัติการจอง")}</strong><button onClick={() => go("sports")}>{t("จองสนาม")}</button></div>}
               </div>
@@ -1200,7 +1380,24 @@ function MemberApp() {
 
           {screen === "gymnos" && <GymnosHub onBack={() => go("home")} onOpen={openFromGymnos} />}
 
-          {screen === "fitness" && <HubScreen title={t("Fitness Pack")} back={() => go("gymnos")} items={servicePackages.map(contentToPack).filter((item) => item.screen === "fitness" || item.key.includes("fitness"))} onSelect={selectClass} extra={<TrainerStrip trainers={data.trainers} onOpen={(trainer) => { setSelectedTrainer(trainer); setTrainerDetail(true); go("trainer"); }} />} />}
+          {screen === "fitness" && (
+            <PackagePlansScreen
+              tab={fitnessTab}
+              page="fitness"
+              onTab={setFitnessTab}
+              contentItems={appContent}
+              couponStore={couponStore}
+              data={data}
+              now={now}
+              busy={busy}
+              discount={data.weeklyDiscount}
+              onBack={() => go(hubReturn)}
+              onSelectContent={(item) => selectPackage(item, "fitness")}
+              onBuyCoupon={(coupon) => buyCoupon(coupon, "fitness")}
+              onRequestPause={requestPause}
+              onRenewCoupon={renewCoupon}
+            />
+          )}
           {screen === "swim" && (
             <PackagePlansScreen
               tab={swimTab}
@@ -1288,7 +1485,8 @@ function MemberApp() {
                 <>
                   <h2 className="plans-subtitle">{t("คูปอง (Fitness)")}</h2>
                   <div className="share-note">{t("🤝 คูปอง 1 ใบ สามารถแชร์ให้เพื่อนได้ 1 คน")}</div>
-                  <CouponPacks coupons={couponStore} onBuy={(coupon) => buyCoupon(coupon, "coupon")} />
+                  <CouponCards coupons={couponStore} discount={data.weeklyDiscount?.scope.includes("fitness") ? data.weeklyDiscount : null} onBuy={(coupon) => buyCoupon(coupon, "coupon")} />
+                  <CouponUsageInfo coupons={couponStore} renewalPrice={Number(appContent.find((item) => item.contentType === "renewal_option" && parseMeta(item.metadata).kind === "coupon_renewal")?.price) || undefined} />
                   {otherCoupons.length ? (
                     <>
                       <SectionTitle title={t("คูปองอื่น ๆ")} />
@@ -1317,14 +1515,14 @@ function MemberApp() {
               busy={busy}
               onBack={() => go("home")}
               onRedeem={askRedeem}
-              onOpenQr={(right) => { setPendingBooking(null); setAccessQr({ purpose: "entitlement", entitlementId: right.id, title: right.title }); go("scan"); }}
+              onOpenQr={(right) => openAccess({ purpose: "entitlement", entitlementId: right.id, title: right.title, detail: t("ยื่น QR นี้ให้เจ้าหน้าที่ที่เคาน์เตอร์เพื่อรับรางวัล") })}
             />
           )}
 
           {screen === "membership" && (
             <div className="page">
               <Top title={t("สมาชิกของฉัน")} onBack={() => go("home")} />
-              <button className="member-card premium-card" onClick={() => go("scan")}>
+              <button className="member-card premium-card" onClick={() => (activeMembership ? openAccess({ purpose: "member", membershipId: Number(activeMembership.id), title: activeMembership.planName, detail: t("ใช้ได้ถึง {{value0}}", { value0: membershipExpiry }) }) : go("scan"))}>
                 <div>
                   <span>{t(activeMembership?.planName) || t("PPA MEMBER")}</span>
                   <strong>{data.user.memberCode}</strong>
@@ -1347,7 +1545,7 @@ function MemberApp() {
                     icon="🎫"
                     title={t(item.title)}
                     meta={t("{{value0}}{{value1}}{{value2}} · เปิด QR", { value0: t(entitlementLabel(item.entitlementType)), value1: item.remainingUses ? t(" · เหลือ {{value0}}", { value0: item.remainingUses }) : "", value2: item.endsAt ? t(" · ถึง {{value0}}", { value0: new Date(item.endsAt).toLocaleDateString(localeTag()) }) : "" })}
-                    onClick={() => { setPendingBooking(null); setAccessQr({ purpose: "entitlement", entitlementId: item.id, title: item.title }); go("scan"); }}
+                    onClick={() => openAccess({ purpose: "entitlement", entitlementId: item.id, title: item.title })}
                   />
                 )) : <Empty text={t("ยังไม่มีสิทธิ์แพ็กเกจ")} />}
               </div>
@@ -1356,7 +1554,9 @@ function MemberApp() {
 
           {screen === "plans" && (
             <PackagePlansScreen
+              variant="choose"
               tab={planTab}
+              discount={data.weeklyDiscount}
               onTab={setPlanTab}
               contentItems={appContent}
               couponStore={couponStore}
@@ -1515,7 +1715,44 @@ function MemberApp() {
           )}
 
           {screen === "groups" && (
-            <GroupsScreen groups={data.groups} sports={data.sports} now={now} busy={busy} onBack={() => go("home")} onCreate={createGroup} onJoin={joinGroup} onLeave={askLeaveGroup} onClose={askCloseGroup} />
+            <FindYourGameScreen
+              feed={liveFeed}
+              groups={data.groups}
+              sports={data.sports}
+              onBack={() => go("home")}
+              onOpenGame={openGame}
+              onOpenGroup={(group) => { setGroupSport(sportBySlug(group.sportSlug)); openGroup(group.id); }}
+              onOpenSportGroups={(sport) => pickSport(sport, "groups")}
+            />
+          )}
+
+          {screen === "groupcreate" && groupSport && (
+            <GroupCreateScreen
+              sport={groupSport}
+              me={{ displayName: data.user.displayName, memberCode: data.user.memberCode, level: data.user.avatarTier }}
+              busy={busy}
+              onBack={() => backToSportGroups(groupSport.slug)}
+              onCreate={createGroup}
+            />
+          )}
+
+          {screen === "groupranking" && groupSport && (
+            <GroupRankingScreen sport={groupSport} onBack={() => backToSportGroups(groupSport.slug)} onClaim={openCoinClaim} onOpenGroup={openGroup} />
+          )}
+
+          {screen === "groupdetail" && groupId && (
+            <GroupDetailScreen
+              key={groupId}
+              groupId={groupId}
+              revision={groupRevision}
+              busy={busy}
+              onBack={() => (groupBack === "courts" ? backToSportGroups(groupSport?.slug) : go(groupBack))}
+              onJoin={(group) => void joinGroup(group)}
+              onLeave={askLeaveGroup}
+              onClose={askCloseGroup}
+              onBook={(slug) => { const sport = sportBySlug(slug); if (sport) pickSport(sport); }}
+              notice={notice}
+            />
           )}
 
           {screen === "mystatus" && (
@@ -1582,8 +1819,6 @@ function MemberApp() {
 
           {screen === "classschedule" && <TimetableScreen onBack={() => go("svcclass")} onOpen={openFromTimetable} />}
 
-          {(screen === "qr" || screen === "scanqr") && <ScanScreen data={data} booking={pendingBooking} accessQr={accessQr} qrSeconds={qrSeconds} onCheckin={() => go("checkin")} />}
-
           {screen === "profile" && (
             <div className="page">
               <Top title={t("โปรไฟล์")} />
@@ -1598,8 +1833,9 @@ function MemberApp() {
                 <MenuItem icon="💎" title={t("ระดับสมาชิก & ฝีมือ")} meta={data.memberTier ? t(data.memberTier.name) : undefined} onClick={() => go("mystatus")} />
                 <MenuItem icon="🧾" title={t("ประวัติธุรกรรม")} onClick={() => go("buyhistory")} />
                 <MenuItem icon="🎖️" title={t("สมาชิกและแพ็กเกจ")} onClick={() => go("membership")} />
+                <MenuItem icon="🪙" title={t("แลกรางวัล")} meta={t("{{value0}} Coin", { value0: money(data.wallet.coinBalance) })} onClick={() => go("reward")} />
                 <MenuItem icon="📅" title={t("การจองของฉัน")} onClick={() => go("mybooking")} />
-                <MenuItem icon="🎓" title={t("คู่มือการใช้งาน")} meta={t("Buffet Rank · ก๊วน · เหรียญ")} onClick={() => setTutorial(1)} />
+                <MenuItem icon="🎓" title={t("คู่มือการใช้งาน")} meta={t("10 ขั้น · Buffet Rank · ก๊วน · Coin")} onClick={openGuide} />
                 <MenuItem icon="🔔" title={t("การแจ้งเตือน")} onClick={() => go("notifications")} />
                 <MenuItem icon="❓" title={t("ช่วยเหลือ & ติดต่อเรา")} onClick={() => go("help")} />
                 <MenuItem icon="🚪" title={t("ออกจากระบบ")} onClick={askLogout} />
@@ -1613,7 +1849,7 @@ function MemberApp() {
               <div className="prototype-list">
                 <MenuItem icon="📞" title={t("โทรหาเรา")} meta={`${contact.phone} · ${contact.hours}`} onClick={() => openSupport("tel")} />
                 <MenuItem icon="✉️" title={t("อีเมล")} meta={contact.email} onClick={() => openSupport("mail")} />
-                <MenuItem icon="🎓" title={t("คู่มือการใช้งาน")} meta={t("จอง · ก๊วน · เหรียญ")} onClick={() => { go("home"); window.setTimeout(() => setTutorial(1), 250); }} />
+                <MenuItem icon="🎓" title={t("คู่มือการใช้งาน")} meta={t("จอง · ก๊วน · เหรียญ")} onClick={openGuide} />
                 <MenuItem icon="💬" title={t("LINE Official")} meta={contact.line} onClick={() => openSupport("line")} />
                 {policy ? <MenuItem icon="🔒" title={t("นโยบายความเป็นส่วนตัว")} meta={data.consent?.version === policy.version ? t("ยอมรับแล้ว · ฉบับ {{value0}}", { value0: policy.version }) : t("ฉบับ {{value0}}", { value0: policy.version })} onClick={() => setPolicyOpen(true)} /> : null}
               </div>
@@ -1655,7 +1891,7 @@ function MemberApp() {
         </div>
         <nav className="tabbar" id="tabbar" aria-label={t("เมนูหลัก")}>
           {tabs.map(([id, icon, label]) => (
-            <button className={screen === id ? "on" : ""} aria-current={screen === id ? "page" : undefined} key={id} onClick={() => { if (id === "trainer") { setTrainerDetail(false); setTrainerPick(null); } go(id); }}>
+            <button className={(screen === "scanqr" ? "scan" : screen) === id ? "on" : ""} aria-current={(screen === "scanqr" ? "scan" : screen) === id ? "page" : undefined} key={id} onClick={() => { if (id === "trainer") { setTrainerDetail(false); setTrainerPick(null); } if (id === "scan") setScanTab(null); go(id); }}>
               <TabBarIcon name={icon} />
               <span>{t(label)}</span>
             </button>
@@ -1663,7 +1899,15 @@ function MemberApp() {
         </nav>
         {confirmRequest && <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />}
         {cancelTarget && <AdminDialog onClose={() => { if (!busy) setCancelTarget(null); }}><section className="member-confirm"><h2>{t("ยกเลิกการจองนี้?")}</h2><p>{t(cancelTarget.title)}</p><small>{t("รายการที่ชำระแล้ว กรุณาติดต่อเจ้าหน้าที่เพื่อตรวจสอบเงื่อนไขการคืนเงิน")}</small><div><button className="ghost" disabled={busy} onClick={() => setCancelTarget(null)}>{t("เก็บการจองไว้")}</button><button className="danger-action" disabled={busy} onClick={() => cancelBooking(cancelTarget)}>{busy ? t("กำลังยกเลิก…") : t("ยืนยันยกเลิก")}</button></div></section></AdminDialog>}
-        {tutorial > 0 && <Tutorial step={tutorial} onNext={() => setTutorial(tutorial >= 4 ? 0 : tutorial + 1)} onSkip={() => setTutorial(0)} />}
+        {tutorial > 0 && (
+          <MemberGuide
+            steps={guide}
+            step={tutorial}
+            onNext={() => (tutorial >= guide.length ? closeGuide() : setTutorial(tutorial + 1))}
+            onSkip={closeGuide}
+            onSwiped={() => { notice("👏 เก่งมาก! ปัดซ้ายเป็นแล้ว"); setTutorial(Math.min(guide.length, tutorial + 1)); }}
+          />
+        )}
         {policy && (consentDue || policyOpen) ? <PrivacyPolicyDialog policy={policy} contact={contact} busy={busy} onAccept={consentDue ? acceptPolicy : undefined} onClose={consentDue ? undefined : () => setPolicyOpen(false)} /> : null}
         {t(toast) && <div className="toast" role="status" aria-live="polite">{t(toast)}</div>}
       </section>
@@ -1817,24 +2061,6 @@ function contentForScreen(items: ContentItem[], screen: Screen) {
   });
 }
 
-
-function contentToPack(item: ContentItem): AppPack {
-  return {
-    contentId: item.id,
-    key: item.slug,
-    icon: item.icon || "📦",
-    name: item.title,
-    price: Number(item.price || 0),
-    desc: item.subtitle || item.body || "",
-    screen: item.targetScreen as Screen | undefined,
-  };
-}
-
-function contentTypeForPack(item: AppPack) {
-  if (item.screen === "plans" || item.name.toLowerCase().includes("premium")) return "membership";
-  if (item.screen === "trainer" || item.name.toLowerCase().includes("pt")) return "trainer";
-  return "class";
-}
 
 function contentMeta(item: ContentItem): Record<string, unknown> {
   if (!item.metadata) return {};
@@ -2013,107 +2239,6 @@ function PaymentScreen({
   );
 }
 
-function ScanScreen({ data, booking, accessQr, onCheckin }: { data: Bootstrap; booking?: Booking | null; accessQr?: AccessQr; qrSeconds: number; onCheckin: () => void }) {
-  const [qr, setQr] = useState<(QrPayload & { selection: string }) | null>(null);
-  const [remaining, setRemaining] = useState(0);
-  const [qrError, setQrError] = useState("");
-  const [revision, setRevision] = useState(0);
-  const bookingCode = booking ? bookingNo(booking) : "";
-  const purpose = bookingCode ? "booking" : accessQr?.purpose || "member";
-  const accessKey = accessQr?.purpose === "coupon" ? String(accessQr.couponId) : accessQr?.purpose === "entitlement" ? String(accessQr.entitlementId) : "";
-  const selection = `${purpose}:${bookingCode}:${accessKey}`;
-  const currentQr = qr?.selection === selection && remaining > 0 ? qr : null;
-
-  useEffect(() => {
-    let alive = true;
-    let pending = false;
-    let expiresAt = 0;
-    const controller = new AbortController();
-    async function loadQr() {
-      if (pending) return;
-      pending = true;
-      setQrError("");
-      const requestedAt = Date.now();
-      try {
-        const params = new URLSearchParams({ purpose });
-        if (bookingCode) params.set("bookingNo", bookingCode);
-        if (!bookingCode && accessQr?.purpose === "coupon") params.set("couponId", String(accessQr.couponId));
-        if (!bookingCode && accessQr?.purpose === "entitlement") params.set("entitlementId", String(accessQr.entitlementId));
-        const nextQr = await api<QrPayload>(`/api/qr?${params.toString()}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
-        if (!alive) return;
-        expiresAt = requestedAt + nextQr.expiresIn * 1000;
-        setRemaining(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
-        setQr({ ...nextQr, selection });
-        setQrError("");
-      } catch (error) {
-        if (!alive) return;
-        setQr(null);
-        setQrError(qrErrorKey((error as Error & { status?: number }).status, purpose, (error as Error & { code?: string }).code));
-      } finally {
-        pending = false;
-      }
-    }
-    loadQr();
-    const timer = window.setInterval(loadQr, 20_000);
-    const countdown = window.setInterval(() => setRemaining(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))), 1000);
-    return () => {
-      alive = false;
-      controller.abort();
-      window.clearInterval(timer);
-      window.clearInterval(countdown);
-    };
-  }, [accessKey, accessQr, bookingCode, purpose, selection, revision]);
-
-  return (
-    <div className="page centered">
-      <span className="eyebrow">{t("FAST ACCESS")}</span>
-      <h1 className="scan-title">{t("สแกนเข้าใช้บริการ")}</h1>
-      <div className={qrError ? "qr-box qr-error-state" : "qr-box"}>
-        {currentQr?.svg ? (
-          <Image unoptimized width={220} height={220} alt={t("QR เข้าใช้บริการ")} className="qr-svg" src={`data:image/svg+xml,${encodeURIComponent(currentQr.svg)}`} />
-        ) : (
-          qrError ? (
-            <div role="status"><p>{t(qrError)}</p><button className="ghost" onClick={() => setRevision((value) => value + 1)}>{t("ลองใหม่")}</button></div>
-          ) : (
-            <div><i className="sk sk-qr" aria-hidden="true" /><LoadingNote text={t("กำลังโหลด QR...")} /></div>
-          )
-        )}
-      </div>
-      <h2>{bookingCode || data.user.memberCode}</h2>
-      <p>{bookingCode ? t(booking?.title) : t(accessQr?.title) || t(qr?.title) || t("QR สมาชิกอายุสั้นสำหรับเข้าใช้ sport complex")}</p>
-      {currentQr ? <div className="scan-meta"><span>{t("หมดอายุใน")}</span><strong>{remaining}{t("s")}</strong></div> : null}
-      <button className="primary" onClick={onCheckin}>{t("🚪 ประวัติการเข้าใช้บริการ")}</button>
-    </div>
-  );
-}
-
-function HubScreen({
-  title,
-  back,
-  items,
-  onSelect,
-  extra,
-}: {
-  title: string;
-  back: () => void;
-  items: AppPack[];
-  onSelect: (item: AppPack) => void;
-  extra?: ReactNode;
-}) {
-  return (
-    <div className="page">
-      <Top title={t(title)} onBack={back} />
-      <div className="list">
-        {items.map((item) => (
-          <button key={item.key} onClick={() => onSelect(item)}>{item.icon} {t(item.name)}<small>💳 {t(item.desc)} · {money(item.price)} ฿</small></button>
-        ))}
-        {!items.length && <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />}
-      </div>
-      {extra}
-    </div>
-  );
-}
-
 function ManagedFeatureScreen({ items, onBack, onBuy, screen }: { items: ContentItem[]; onBack: () => void; onBuy: (item: ContentItem) => void; screen: Screen }) {
   const title = prototypeScreenLabel(screen);
   return (
@@ -2194,14 +2319,6 @@ function HomeCarousel({ items, onOpen }: { items: ContentItem[]; onOpen: (screen
   );
 }
 
-function TrainerStrip({ trainers, onOpen }: { trainers: Trainer[]; onOpen: (trainer: Trainer) => void }) {
-  return (
-    <div className="trainer-strip">
-      {trainers.map((trainer) => <button key={trainer.slug} onClick={() => onOpen(trainer)}><TrainerAvatar trainer={trainer} /><strong>{trainer.nickname}</strong><small>{t(trainer.role)}</small></button>)}
-    </div>
-  );
-}
-
 // Uploaded photos (/uploads/...) go through the image optimizer: a small WebP sized for the screen
 // instead of the original file (up to 3 MB). Other images, or an optimizer failure, show the original.
 function UploadImage({ alt, src, ...props }: ComponentProps<typeof Image> & { src: string }) {
@@ -2213,24 +2330,6 @@ function TrainerAvatar({ className = "", trainer }: { className?: string; traine
   const src = safeImageSource(trainer.imageUrl);
   if (src) return <UploadImage width={160} height={160} alt={trainer.name} className={`trainer-photo ${className}`} src={src} referrerPolicy="no-referrer" />;
   return <span className={`trainer-photo fallback ${className}`}>{trainer.avatar}</span>;
-}
-
-function Tutorial({ step, onNext, onSkip }: { step: number; onNext: () => void; onSkip: () => void }) {
-  const steps = [
-    ["👋", "ยินดีต้อนรับ", "หน้าแรกมีทางลัดจองสนาม, QR, Wallet และคูปอง"],
-    ["🎫", "บัตรสมาชิก", "แตะการ์ดสมาชิกเพื่อดูสิทธิ์และ QR"],
-    ["◫", "จองบริการ", "เลือกกีฬา สนาม เวลา ตรวจสรุป แล้วชำระเงิน"],
-    ["▣", "QR อายุสั้น", "QR รีเฟรชอัตโนมัติเพื่อลดการแชร์สิทธิ์"],
-  ];
-  const current = steps[step - 1] || steps[0];
-  return (
-    <div className="tut-overlay">
-      <div className="tut-card">
-        <span>{step}/4</span><div className="tut-icon">{current[0]}</div><strong>{t(current[1])}</strong><p>{t(current[2])}</p>
-        <div><button className="ghost" onClick={onSkip}>{t("ข้าม")}</button><button className="primary" onClick={onNext}>{step >= 4 ? t("จบ") : t("ถัดไป")}</button></div>
-      </div>
-    </div>
-  );
 }
 
 function Stat({ label, value }: { label: string; value: number }) {

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AdminDialog } from "@/components/admin-dialog";
 import { Empty, LoadingNote, money } from "@/components/member-ui";
 import { SectionLabel, TabBar, WeekStrip } from "@/components/member-schedule";
@@ -28,6 +28,8 @@ export type RankView = {
   rooms: RankRoom[];
 };
 export type RankJoin = { room: RankRoom; slot: RankSlot };
+// Find Your Game opens the tab on the room, day and time the member tapped.
+export type RankFocus = { roomId: number; date: string; startsAt: string };
 
 type Person = { name: string; tier: string };
 type SessionDetail = {
@@ -44,10 +46,11 @@ type SessionDetail = {
 
 const roomLabel = (room: Pick<RankRoom, "kind">) => (room.kind === "open_run" ? "Open Run" : "Buffet Rank");
 
-export function RankPanel({ view, now, busy, onJoin, onOpenLevel }: { view: RankView; now: number; busy: boolean; onJoin: (join: RankJoin) => void; onOpenLevel: () => void }) {
+export function RankPanel({ view, now, busy, focus, onJoin, onOpenLevel }: { view: RankView; now: number; busy: boolean; focus?: RankFocus; onJoin: (join: RankJoin) => void; onOpenLevel: () => void }) {
   const today = bangkokToday(now);
-  const [day, setDay] = useState(today);
-  const [roomId, setRoomId] = useState<number | null>(null);
+  const focused = focus && view.rooms.some((room) => room.id === focus.roomId) ? focus : undefined;
+  const [day, setDay] = useState(focused && focused.date >= today ? focused.date : today);
+  const [roomId, setRoomId] = useState<number | null>(focused?.roomId ?? null);
   const [detail, setDetail] = useState<{ sessionId: number; tab: "players" | "pairs" | "winners" } | null>(null);
   const openRun = view.rooms.length > 1 && view.rooms.every((room) => room.kind === "open_run");
   const rooms = openRun ? view.rooms.filter((room) => room.id === (roomId ?? view.rooms[0].id)) : view.rooms;
@@ -63,15 +66,20 @@ export function RankPanel({ view, now, busy, onJoin, onOpenLevel }: { view: Rank
       {openRun ? <TabBar label={t("รูปแบบ")} tabs={view.rooms.map((room) => [String(room.id), room.title.replace(/^Open Run\s*/, "") || room.title] as [string, string])} value={String(roomId ?? view.rooms[0].id)} onChange={(value) => setRoomId(Number(value))} className="sub-tabs" /> : null}
       <SectionLabel>{t("เลือกวัน")}</SectionLabel>
       <WeekStrip from={today} value={day} onChange={setDay} />
-      {rooms.map((room) => <RankRoomCard key={room.id} room={room} day={day} busy={busy} onJoin={onJoin} onDetail={(sessionId, tab) => setDetail({ sessionId, tab })} />)}
+      {rooms.map((room) => <RankRoomCard key={room.id} room={room} day={day} busy={busy} focusStart={focused?.roomId === room.id && focused.date === day ? focused.startsAt : undefined} onJoin={onJoin} onDetail={(sessionId, tab) => setDetail({ sessionId, tab })} />)}
       {detail ? <SessionSheet sessionId={detail.sessionId} initialTab={detail.tab} onClose={() => setDetail(null)} /> : null}
     </div>
   );
 }
 
-function RankRoomCard({ room, day, busy, onJoin, onDetail }: { room: RankRoom; day: string; busy: boolean; onJoin: (join: RankJoin) => void; onDetail: (sessionId: number, tab: "players" | "pairs" | "winners") => void }) {
+function RankRoomCard({ room, day, busy, focusStart, onJoin, onDetail }: { room: RankRoom; day: string; busy: boolean; focusStart?: string; onJoin: (join: RankJoin) => void; onDetail: (sessionId: number, tab: "players" | "pairs" | "winners") => void }) {
   const slots = room.slots.filter((slot) => slot.date === day);
-  const [slotKey, setSlotKey] = useState("");
+  const [slotKey, setSlotKey] = useState(focusStart || "");
+  const card = useRef<HTMLElement>(null);
+  // Opened from Find Your Game: bring the room into view.
+  useEffect(() => {
+    if (focusStart) card.current?.scrollIntoView({ block: "start", behavior: "auto" });
+  }, [focusStart]);
   const slot = slots.find((item) => item.startsAt === slotKey) || slots.find((item) => item.joinable) || slots[0];
   const teams = Math.floor(room.capacity / Math.max(1, room.teamSize));
   const minTeams = Math.ceil(room.minPlayers / Math.max(1, room.teamSize));
@@ -92,7 +100,7 @@ function RankRoomCard({ room, day, busy, onJoin, onDetail }: { room: RankRoom; d
     action = t("ปิดรับสมัครแล้ว");
   }
   return (
-    <article className="rank-room">
+    <article className={focusStart ? "rank-room focused" : "rank-room"} ref={card}>
       <header>
         <b>{room.icon} {t(room.title)}</b>
         {room.levelName ? <span className="level-badge">{t(room.levelName)}</span> : null}

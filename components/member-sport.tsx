@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import { Empty, LoadingNote, money, Spinner, Top } from "@/components/member-ui";
 import { dateLabel, SectionLabel, SlotGrid, TabBar, WeekStrip, type GridSlot } from "@/components/member-schedule";
-import { RankPanel, type RankJoin, type RankView } from "@/components/member-rank";
-import { SportGroupsPanel, type NewGroup } from "@/components/member-groups";
+import { RankPanel, type RankFocus, type RankJoin, type RankView } from "@/components/member-rank";
+import { SportGroupsPanel } from "@/components/member-groups";
 import type { Group, Sport } from "@/components/member-types";
 import { bangkokToday, hourSlots } from "@/lib/court-availability";
 import { courtName, t } from "@/lib/i18n";
@@ -58,7 +58,7 @@ function useRankView(sport: string, revision: number) {
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 30000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [sport, key]);
-  return view?.data ?? null;
+  return { rank: view?.data ?? null, rankLoaded: view !== null };
 }
 
 const hourText = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
@@ -82,19 +82,25 @@ export function SportScreen(props: {
   onBook: (request: CourtBookingRequest) => void;
   onJoinRank: (join: RankJoin) => void;
   onOpenLevel: () => void;
-  onCreateGroup: (input: NewGroup) => Promise<boolean>;
-  onJoinGroup: (group: Group) => void;
-  onLeaveGroup: (group: Group) => void;
-  onCloseGroup: (group: Group) => void;
+  // ก๊วน tab: create and ranking open their own pages; a group opens the group page.
+  onCreateGroup: () => void;
+  onGroupRanking: () => void;
+  onOpenGroup: (group: Group) => void;
   onRefreshGroups: () => void;
+  // Opened on a tab ("rank" from Find Your Game, "groups" back from a group page) and, for Buffet Rank,
+  // on the room, day and time the member tapped.
+  initialTab?: string;
+  rankFocus?: RankFocus;
+  onTabChange?: (tab: string) => void;
 }) {
   const { sport, sports, now, revision } = props;
   const today = bangkokToday(now);
   const [date, setDate] = useState(today);
-  const [tab, setTab] = useState<string>("");
+  const [tab, setTabState] = useState<string>(props.initialTab || "");
+  const setTab = (next: string) => { setTabState(next); props.onTabChange?.(next); };
   const selected = useAvailability(sport.slug, date, revision);
   const todayView = useAvailability(sport.slug, today, revision);
-  const rank = useRankView(sport.slug, revision);
+  const { rank, rankLoaded } = useRankView(sport.slug, revision);
   const courts = (selected.data || todayView.data)?.courts || [];
   const zones = [...new Set(courts.map((court) => court.zone || ""))];
   const rankLabel = rank?.rooms.length ? (rank.rooms.every((room) => room.kind === "open_run") ? "Open Run" : "Buffet Rank") : "";
@@ -104,7 +110,8 @@ export function SportScreen(props: {
     ...(rankLabel ? [["rank", rankLabel] as [string, string]] : []),
     ["groups", t("ก๊วน")],
   ];
-  const activeTab = tabs.some(([key]) => key === tab) ? tab : tabs[0][0];
+  // "rank" waits for the room list before falling back to booking (Find Your Game opens it directly).
+  const activeTab = tabs.some(([key]) => key === tab) ? tab : tab === "rank" && !rankLoaded ? "" : tabs[0][0];
   useEffect(() => {
     if (activeTab === "groups") props.onRefreshGroups();
     // Refresh the club's groups once each time the tab opens.
@@ -132,9 +139,10 @@ export function SportScreen(props: {
           onBook={props.onBook}
         />
       ) : null}
-      {activeTab === "rank" && rank ? <RankPanel view={rank} now={now} busy={props.busy} onJoin={props.onJoinRank} onOpenLevel={props.onOpenLevel} /> : null}
+      {activeTab === "" ? <LoadingNote text={t("กำลังโหลดข้อมูล")} /> : null}
+      {activeTab === "rank" && rank ? <RankPanel view={rank} now={now} busy={props.busy} focus={props.rankFocus} onJoin={props.onJoinRank} onOpenLevel={props.onOpenLevel} /> : null}
       {activeTab === "groups" ? (
-        <SportGroupsPanel sport={sport} groups={props.groups} now={now} busy={props.busy} onCreate={props.onCreateGroup} onJoin={props.onJoinGroup} onLeave={props.onLeaveGroup} onClose={props.onCloseGroup} />
+        <SportGroupsPanel sport={sport} groups={props.groups} onCreate={props.onCreateGroup} onRanking={props.onGroupRanking} onOpen={props.onOpenGroup} />
       ) : null}
     </div>
   );

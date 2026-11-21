@@ -736,7 +736,7 @@
   background: var(--admin-bad-soft);
 }
 
-/* Pressed state for every admin button (the member app's .primary:active would paint it lime and shift it). */
+/* Pressed state for every admin button (the member app's .primary:active would paint it orange and shift it). */
 .admin-console button:active:not(:disabled),
 .admin-locked button:active:not(:disabled) {
   transform: none;
@@ -5039,5 +5039,93 @@ dialog.admin-modal-backdrop::backdrop {
 @media (max-width: 640px) {
   .admin-console .admin-row-inputs {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ---------- Groups (ก๊วน) made by members ---------- */
+.admin-group-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.admin-group-totals > div {
+  border: 1px solid var(--admin-line);
+  background: var(--admin-surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.admin-group-totals small {
+  display: block;
+  color: var(--admin-muted);
+  font-size: 12px;
+}
+
+.admin-group-totals b {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-group-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-group-filters input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.admin-group-cards > article {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+
+.admin-group-photo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.admin-group-photo.fallback {
+  display: grid;
+  place-items: center;
+  background: var(--admin-surface-3);
+  font-size: 22px;
+}
+
+.admin-group-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.admin-group-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.admin-group-head p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.admin-group-modal {
+  width: min(720px, calc(100vw - 24px));
+}
+
+@media (max-width: 640px) {
+  .admin-group-totals {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-group-cards > article {
+    grid-template-columns: auto minmax(0, 1fr);
   }
 }

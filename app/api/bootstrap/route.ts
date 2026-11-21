@@ -31,7 +31,8 @@ export async function GET() {
     ),
     catalog("sports", "SELECT id, slug, name_th name, icon, description, requires_booking requiresBooking, base_rate baseRate FROM sports WHERE active = TRUE ORDER BY sort_order"),
     query(
-      "SELECT booking_no bookingNo, title, starts_at startsAt, ends_at endsAt, amount, status FROM bookings WHERE user_id = ? ORDER BY starts_at DESC LIMIT 20",
+      // sportSlug: Quick Booking puts the sports the member books most often first.
+      "SELECT booking_no bookingNo, title, starts_at startsAt, ends_at endsAt, amount, status, (SELECT s.slug FROM sports s WHERE s.id = bookings.sport_id) sportSlug FROM bookings WHERE user_id = ? ORDER BY starts_at DESC LIMIT 20",
       [user.id],
     ),
     query(
@@ -60,7 +61,8 @@ export async function GET() {
     ),
     query("SELECT id, kind, amount, coin_delta coinDelta, point_delta pointDelta, note, created_at createdAt FROM wallet_ledger WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20", [user.id]),
     // PDPA: the privacy policy version this member accepted (the app asks again for a newer version).
-    query<{ acceptedAt: string | null; version: string | null }>("SELECT pdpa_accepted_at acceptedAt, pdpa_version version FROM users WHERE id = ? LIMIT 1", [user.id]),
+    // guideVersion: the member guide version finished or skipped (the app opens a newer guide by itself).
+    query<{ acceptedAt: string | null; version: string | null; guideVersion: string | null }>("SELECT pdpa_accepted_at acceptedAt, pdpa_version version, guide_version guideVersion FROM users WHERE id = ? LIMIT 1", [user.id]),
     // Visit history: recorded when staff scan the member's QR (admin QR verify).
     query("SELECT id, purpose, title, created_at createdAt FROM member_visits WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20", [user.id]),
     // Member level (Visit, Gold, Platinum, Wisdom): money spent in the last 12 months. A wallet top-up
@@ -91,7 +93,8 @@ export async function GET() {
     entitlements,
     pendingPayments,
     walletLedger,
-    consent: consent[0] ?? { acceptedAt: null, version: null },
+    consent: { acceptedAt: consent[0]?.acceptedAt ?? null, version: consent[0]?.version ?? null },
+    guideVersion: consent[0]?.guideVersion ?? null,
     visits,
     memberTier: memberTierFor(Number(spendRows[0]?.spend || 0), memberTierSettings(setting("member-tiers"))),
     skillRatings: ratingRows.map((row) => ({ ...row, rating: Number(row.rating), tier: tierFor(Number(row.rating), skill.tiers).name })),

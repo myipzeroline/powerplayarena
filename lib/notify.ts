@@ -5,6 +5,7 @@ import { messages } from "@/lib/i18n/messages";
 import { packageMessages } from "@/lib/i18n/package-messages";
 import { featureMessages } from "@/lib/i18n/feature-messages";
 import { partSixMessages } from "@/lib/i18n/part-six-messages";
+import { v2Messages } from "@/lib/i18n/v2-messages";
 
 type Connection = Pick<mysql.PoolConnection, "execute">;
 
@@ -32,7 +33,7 @@ export async function pushLineMessage(userId: number, text: string) {
   }
 }
 
-const englishTitles = new Map([...messages, ...packageMessages, ...featureMessages, ...partSixMessages].map(([thai, english]) => [thai, english]));
+const englishTitles = new Map([...messages, ...packageMessages, ...featureMessages, ...partSixMessages, ...v2Messages].map(([thai, english]) => [thai, english]));
 
 // LINE push text. The member's app language is not stored on the server, so the title carries
 // Thai and English (from the app catalog); the body is the same in-app notification body.

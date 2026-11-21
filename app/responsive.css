@@ -346,7 +346,7 @@ html, body {
   inset: 0 0 auto;
   z-index: 6;
   height: 2px;
-  background: var(--lime-soft);
+  background: var(--accent-soft);
   pointer-events: none;
 }
 
@@ -702,7 +702,7 @@ html, body {
 .pay-option.recommended {
   border-color: var(--orange);
   background: var(--orange);
-  color: #11180c;
+  color: #1a0d00;
 }
 
 .pay-option-icon {
