@@ -12,6 +12,11 @@ import { AdminClasses } from "@/components/admin-classes";
 import { AdminPromotions } from "@/components/admin-promotions";
 import { AdminGroups } from "@/components/admin-groups";
 import { AdminSportRates } from "@/components/admin-sport-rates";
+import { AdminPrices } from "@/components/admin-prices";
+import { AdminIcons } from "@/components/admin-icons";
+import { AdminApprovals } from "@/components/admin-approvals";
+import { AdminSalesReport } from "@/components/admin-sales-report";
+import { AdminAppsHelp } from "@/components/admin-apps-help";
 import { AdminFeedbackProvider, useAdminFeedback } from "@/components/admin-feedback";
 import { AdminNotice } from "@/components/admin-notice";
 import type { NoticeTone } from "@/lib/admin-notices";
@@ -20,10 +25,12 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useRouter } from "next/navigation";
 import {
   CalendarDays, ChartColumn, ChevronDown, ChevronRight, Download, Dumbbell, KeyRound, LayoutDashboard, Lightbulb, LogOut, Menu, PanelsTopLeft, RefreshCw,
-  ScanLine, ScrollText, Search, Server, ShieldCheck, Ticket, Trophy, Tv, UserCog, UserRound, Users, X, type LucideIcon,
+  MonitorSmartphone, ScanLine, ScrollText, Search, Server, ShieldCheck, Ticket, Trophy, Tv, UserCog, UserRound, Users, X, type LucideIcon,
   CalendarClock,
   Gift,
   UsersRound,
+  Tags,
+  ToggleRight,
 } from "lucide-react";
 import { canAccessSection, canViewSlips } from "@/lib/admin-permissions";
 import { AdminDashboard } from "@/components/admin-dashboard";
@@ -31,6 +38,7 @@ import type { DashboardSnapshot } from "@/lib/admin-dashboard";
 import type { ReportFigures } from "@/lib/report-figures";
 import { coverageLabel, periodLabel } from "@/lib/report-periods";
 import { completionChecklist, recommendations, roadmap } from "@/lib/admin-analysis";
+import { paymentAreaLabels, staffTypeLabels } from "@/lib/pricing";
 import { adminLangCookie, adminThemeCookie, type AdminLang, type AdminTheme } from "@/lib/admin-preferences";
 
 type Lang = AdminLang;
@@ -53,7 +61,7 @@ type AdminBooking = {
   cancelReason?: string | null;
   checkedInAt?: string | null;
 };
-type AdminCoupon = { id: number; code: string; name: string; category: string; price: number; totalUses: number; validityDays: number; active: number | boolean; sortOrder?: number | null; metadata?: string | Record<string, unknown> | null };
+type AdminCoupon = { id: number; code: string; name: string; category: string; price: number; promoPrice?: number | null; promoFrom?: string | null; promoUntil?: string | null; totalUses: number; validityDays: number; active: number | boolean; sortOrder?: number | null; metadata?: string | Record<string, unknown> | null };
 type AdminTrainer = {
   id: number;
   slug: string;
@@ -76,11 +84,16 @@ type AdminTrainer = {
   startPrice: number;
   sortOrder?: number | null;
   active: number | boolean;
+  employment?: "active" | "suspended" | "left" | null;
+  employmentNote?: string | null;
+  employmentChangedAt?: string | null;
+  workType?: "staff" | "freelance" | null;
+  commissionRate?: number | null;
 };
 type TrainerPackage = { title: string; text: string; price: number };
 type TrainerScheduleDay = { day: string; date?: string; slots: { time: string; status: "available" | "full" | "off" }[] };
-type AdminPayment = { paymentNo: string; displayName: string; method: string; amount: number; status: string; createdAt?: string | null; paidAt?: string | null; itemName?: string | null; itemType?: string | null; slipUploadedAt?: string | null; previousSlipCount?: number | null; refundStatus?: string | null; cancelReason?: string | null };
-type AdminCourt = { id: number; sportId?: number; sportName: string; name: string; zone?: string | null; courtKind?: string | null; sharedSpace?: string | null; capacity?: number | null; surface?: string | null; hourlyRate?: number | null; nightRate?: number | null; sortOrder?: number | null; notes?: string | null; status: string };
+type AdminPayment = { paymentNo: string; displayName: string; method: string; amount: number; status: string; createdAt?: string | null; paidAt?: string | null; itemName?: string | null; itemType?: string | null; slipUploadedAt?: string | null; previousSlipCount?: number | null; refundStatus?: string | null; cancelReason?: string | null; channel?: string | null; soldByName?: string | null; pricing?: string | null; regularPrice?: number | string | null; contractId?: number | null };
+type AdminCourt = { id: number; sportId?: number; sportName: string; name: string; zone?: string | null; courtKind?: string | null; sharedSpace?: string | null; capacity?: number | null; surface?: string | null; hourlyRate?: number | null; nightRate?: number | null; promoRate?: number | null; promoNightRate?: number | null; promoFrom?: string | null; promoUntil?: string | null; sortOrder?: number | null; notes?: string | null; status: string; isPublic?: number | boolean | null; statusNote?: string | null };
 type AdminStaff = {
   id: number;
   username: string;
@@ -94,6 +107,10 @@ type AdminStaff = {
   roleNameEn: string;
   permissionCodes: string[];
   createdAt?: string;
+  lastLoginAt?: string | null;
+  paymentScope?: string | string[] | null;
+  staffType?: string | null;
+  commissionRate?: number | null;
 };
 type AdminRole = {
   id: number;
@@ -165,6 +182,11 @@ export type AdminConsoleData = {
   contentItems: AdminContentItem[];
   systemHealth: AdminSystemItem[];
   securityItems: AdminSystemItem[];
+  // Back-office menus switched off for everyone (เปิด/ปิดไอคอน), whether this account approves price
+  // changes (manager level), and the service areas whose payments it sees (null = all).
+  menuHidden?: string[];
+  approver?: boolean;
+  paymentScope?: string[] | null;
 };
 
 const copy = {
@@ -174,7 +196,8 @@ const copy = {
     backOffice: "หลังบ้าน",
     accountMenu: "เมนูบัญชีผู้ใช้",
     editProfileLong: "แก้ไขโปรไฟล์และรหัสผ่าน",
-    search: "ค้นหาสมาชิก / การจอง / คูปอง",
+    appsHelp: "แอปบนหน้าจอ และ LINE OA บนคอม",
+    search: "ค้นหาชื่อ / รหัสสมาชิก / เบอร์โทร / อีเมล",
     language: "ภาษา",
     theme: "ธีม",
     dark: "มืด",
@@ -216,6 +239,8 @@ const copy = {
     groups: "ก๊วน",
     trainers: "เทรนเนอร์",
     content: "App Content",
+    prices: "ราคาและเวลา",
+    icons: "เปิด/ปิดไอคอน",
     audit: "ตรวจสอบระบบ",
     security: "ความปลอดภัย",
     system: "สถานะระบบ",
@@ -266,6 +291,10 @@ const copy = {
     courtKind: "ประเภทให้สมาชิกเลือก เช่น Full Court / Half Court",
     sharedSpace: "พื้นที่ใช้ร่วม เช่น indoor-left,indoor-right",
     sharedSpaceHint: "สนามที่มีพื้นที่ร่วมกันจะจองซ้อนกันไม่ได้ แม้อยู่คนละกีฬา (บาสอินดอร์กับวอลเลย์บอล)",
+    isPublic: "เปิด public ในแอปสมาชิก", isPublicHint: "ปิด = สนามนี้ไม่แสดงในแอป จองได้เฉพาะที่เคาน์เตอร์ (ปฏิทินสนาม)", publicOn: "Public", publicOff: "ไม่ public (เคาน์เตอร์)",
+    statusNote: "หมายเหตุที่สมาชิกเห็นตอนปิดซ่อม/มีอีเว้นท์", statusNoteHint: "เช่น ซ่อมพื้นสนาม ถึง 20 ธ.ค. · สนามยังแสดงในแอปแต่กดจองไม่ได้", promoRate: "ราคาโปรโมชัน กลางวัน ฿/ชม.", promoNightRate: "ราคาโปรโมชัน กลางคืน ฿/ชม.", promoFrom: "โปรโมชันเริ่ม", promoUntil: "โปรโมชันถึง",
+    confirmSaveCourtTitle: "ยืนยันบันทึกสนาม?", confirmAddCourtTitle: "ยืนยันเพิ่มสนาม?", confirmCourtMessage: "สมาชิกเห็นการเปลี่ยนแปลงในแอปทันที", togglePublicTitle: "เปลี่ยนการแสดงสนามในแอป?", togglePublicOn: "แสดงสนามในแอป", togglePublicOff: "ซ่อนจากแอป (จองที่เคาน์เตอร์เท่านั้น)",
+    courtPending: "บันทึกสนามแล้ว ราคาใหม่รอผู้จัดการอนุมัติ", capacityHint: "แบดมินตันรับได้ 8 คนต่อสนาม",
     notes: "หมายเหตุ",
     courtMix: "สนามแยกตามกีฬา",
     operationsPulse: "สัญญาณการทำงานวันนี้",
@@ -273,7 +302,9 @@ const copy = {
     bookingReport: "รายงานการจอง",
     memberReport: "รายงานสมาชิก",
     reportOverview: "ภาพรวมรายงาน",
+    reportSales: "ยอดขายแยกช่องทาง/ประเภท",
     reportFinance: "การเงิน",
+    channel: "ช่องทางลูกค้า", channels: { app: "ออนไลน์ (แอป)", counter: "Walk-in (เคาน์เตอร์)" } as Record<string, string>, soldBy: "ผู้ขาย", contract: "สัญญา", pricingLabels: { promotion: "ราคาโปรโมชัน", deal: "ดีลประจำสัปดาห์", staff: "ส่วนลดพนักงาน", member: "ราคา Member" } as Record<string, string>,
     reportBookings: "การจอง",
     reportMembers: "สมาชิก",
     reportCoupons: "คูปอง",
@@ -381,6 +412,9 @@ const copy = {
     staffSearch: "ค้นหาพนักงาน / ชื่อผู้ใช้ / บทบาท",
     staffPermissions: "สิทธิ์ที่ทำได้",
     noPermissions: "ยังไม่มีสิทธิ์",
+    paymentScope: "เห็นสลิป รอชำระ รอคืนเงิน ของบริการ", paymentScopeHint: "ไม่เลือกเลย = เห็นทั้งหมด · ผู้ดูแลสูงสุดเห็นทั้งหมดเสมอ", scopeAll: "ทุกบริการ",
+    staffType: "ประเภทพนักงาน (รายงานยอดขาย)", lastLogin: "เข้าระบบล่าสุด", loginHistory: "ประวัติเข้าสู่ระบบ", never: "ยังไม่เคยเข้า",
+    confirmSaveStaffTitle: "ยืนยันบันทึกข้อมูลพนักงาน?", confirmAddStaffTitle: "ยืนยันเพิ่มพนักงาน?", loginOk: "เข้าสู่ระบบ", loginFailed: "รหัสผ่านผิด",
     saveFailed: "บันทึกไม่สำเร็จ",
     deleteFailed: "ลบไม่สำเร็จ",
     networkFailed: "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่",
@@ -407,11 +441,18 @@ const copy = {
     confirmOffCouponMessage: "สมาชิกจะซื้อคูปองนี้ในแอปไม่ได้ เปิดใช้งานกลับได้จากปุ่มแก้ไข",
     offCouponAction: "ปิดใช้งานคูปอง",
     confirmOffContentTitle: "ปิดใช้งานคอนเทนต์นี้?",
+    confirmAddContentTitle: "เพิ่มคอนเทนต์นี้?", confirmSaveContentTitle: "บันทึกการแก้ไขคอนเทนต์นี้?", confirmContentMessage: "สมาชิกจะเห็นข้อมูลใหม่ในแอปทันทีที่บันทึก", contentPriceLabel: "ราคา",
     confirmOffContentMessage: "รายการนี้จะไม่แสดงในแอปสมาชิก เปิดใช้งานกลับได้จากปุ่มแก้ไข",
     offContentAction: "ปิดใช้งานคอนเทนต์",
-    confirmOffTrainerTitle: "ปิดใช้งานเทรนเนอร์นี้?",
-    confirmOffTrainerMessage: "เทรนเนอร์คนนี้จะไม่แสดงในแอปสมาชิก เปิดใช้งานกลับได้จากปุ่มแก้ไข",
-    offTrainerAction: "ปิดใช้งานเทรนเนอร์",
+    confirmOffTrainerTitle: "ย้ายเทรนเนอร์นี้ไปประวัติ (ออกแล้ว)?",
+    confirmOffTrainerMessage: "ไม่ลบข้อมูล: เทรนเนอร์จะไม่แสดงในแอปสมาชิก ข้อมูลและประวัติทั้งหมดเก็บไว้ ถ้ากลับมาทำงานกด กลับมาทำงาน ได้เลยไม่ต้องกรอกใหม่",
+    offTrainerAction: "ย้ายไปประวัติ",
+    employment: "สถานะการทำงาน", employments: { active: "ทำงานอยู่", suspended: "พักงาน", left: "ออกแล้ว (ประวัติ)" } as Record<string, string>, employmentNote: "หมายเหตุสถานะ (เช่น ลาคลอด ถึง มี.ค.)",
+    workType: "ประเภท", workTypes: { staff: "พนักงานประจำ", freelance: "ฟรีแลนซ์" } as Record<string, string>, commissionRate: "ค่าคอม %",
+    trainerShow: "แสดง", trainerShows: { working: "ทำงานอยู่และพักงาน", active: "ทำงานอยู่", suspended: "พักงาน", left: "ออกแล้ว (ประวัติ)", all: "ทั้งหมด" } as Record<string, string>,
+    sortBy: "เรียงตาม", sorts: { order: "ลำดับที่ตั้งไว้", name: "ชื่อ", years: "ปีประสบการณ์", price: "ราคาขาย" } as Record<string, string>, sortAsc: "น้อย→มาก", sortDesc: "มาก→น้อย",
+    restoreTrainer: "กลับมาทำงาน", confirmRestoreTitle: "ให้เทรนเนอร์คนนี้กลับมาทำงาน?", confirmRestoreMessage: "ข้อมูลเดิมทั้งหมดกลับมาใช้ และแสดงในแอปสมาชิกอีกครั้ง", trainerRestored: "เทรนเนอร์กลับมาทำงานแล้ว",
+    trainerHistory: "ประวัติการเปลี่ยนแปลง", noHistory: "ยังไม่มีประวัติ", confirmSaveTrainerTitle: "ยืนยันบันทึกข้อมูลเทรนเนอร์?", confirmAddTrainerTitle: "ยืนยันเพิ่มเทรนเนอร์?", yearsUnit: "ปี",
     confirmDeleteStaffTitle: "ลบบัญชีพนักงานนี้?",
     confirmDeleteStaffMessage: "บัญชีนี้จะเข้าสู่ระบบหลังบ้านไม่ได้อีก",
     deleteStaffAction: "ลบบัญชีพนักงาน",
@@ -448,6 +489,10 @@ const copy = {
     couponCreated: "เพิ่มคูปองแล้ว",
     couponUpdated: "อัปเดตคูปองแล้ว",
     couponDeleted: "ปิดใช้งานคูปองแล้ว",
+    couponPending: "ส่งให้ผู้จัดการอนุมัติแล้ว คูปองจะเปลี่ยนเมื่อได้รับอนุมัติ (ผู้จัดการอนุมัติได้ที่รายการคำขอด้านบน)",
+    shareLimit: "แชร์ได้ (จำนวนคนต่อการสแกน 1 ครั้ง)", shareOptions: { 1: "ใช้ได้คนเดียว", 2: "แชร์ได้ 2 คน", 3: "แชร์ได้ 3 คน", 4: "แชร์ได้ 4 คน", 0: "แชร์ได้ไม่จำกัด" } as Record<number, string>,
+    promoPrice: "ราคาโปรโมชัน ฿ (เว้นว่าง = ไม่มี)",
+    confirmSaveCouponTitle: "ยืนยันบันทึกคูปอง?", confirmAddCouponTitle: "ยืนยันเพิ่มคูปอง?", confirmCouponMessage: "ราคาและเงื่อนไขใหม่ใช้กับการซื้อครั้งต่อไป คูปองที่ขายไปแล้วไม่เปลี่ยน", couponApprovalWarning: "บัญชีนี้ไม่ใช่ผู้จัดการ: ต้องให้ผู้จัดการอนุมัติก่อน",
     couponSearch: "ค้นหาคูปอง / รหัส / หมวด",
     couponType: "ลักษณะคูปอง",
     couponPreview: "ตัวอย่างหน้าลูกค้า",
@@ -547,7 +592,8 @@ const copy = {
     backOffice: "Back office",
     accountMenu: "Account menu",
     editProfileLong: "Edit profile and password",
-    search: "Search members / bookings / coupons",
+    appsHelp: "Home-screen app and LINE OA",
+    search: "Search name / member ID / phone / email",
     language: "Language",
     theme: "Theme",
     dark: "Dark",
@@ -589,6 +635,8 @@ const copy = {
     groups: "Groups",
     trainers: "Trainers",
     content: "App Content",
+    prices: "Prices & times",
+    icons: "Icons on/off",
     audit: "Audit",
     security: "Security",
     system: "System",
@@ -639,6 +687,10 @@ const copy = {
     courtKind: "Option members pick, e.g. Full Court / Half Court",
     sharedSpace: "Shared floor space, e.g. indoor-left,indoor-right",
     sharedSpaceHint: "Courts sharing floor space can never be booked at the same time, even across sports (indoor basketball and volleyball)",
+    isPublic: "Public in the member app", isPublicHint: "Off = not shown in the app, booked at the counter only (court calendar)", publicOn: "Public", publicOff: "Not public (counter)",
+    statusNote: "Note members see while closed (maintenance / event)", statusNoteHint: "e.g. Floor repair until 20 Dec · the court stays listed in the app but cannot be booked", promoRate: "Promotion day ฿/h", promoNightRate: "Promotion night ฿/h", promoFrom: "Promotion from", promoUntil: "Promotion until",
+    confirmSaveCourtTitle: "Save this court?", confirmAddCourtTitle: "Add this court?", confirmCourtMessage: "Members see the change in the app at once", togglePublicTitle: "Change how this court shows in the app?", togglePublicOn: "Show in the app", togglePublicOff: "Hide from the app (counter only)",
+    courtPending: "Court saved; the new prices wait for a manager", capacityHint: "A badminton court takes 8 players",
     notes: "Notes",
     courtMix: "Courts by Sport",
     operationsPulse: "Operations Pulse",
@@ -646,7 +698,9 @@ const copy = {
     bookingReport: "Booking Report",
     memberReport: "Member Report",
     reportOverview: "Report Overview",
+    reportSales: "Sales by channel / kind",
     reportFinance: "Finance",
+    channel: "Customer channel", channels: { app: "Online (app)", counter: "Walk-in (counter)" } as Record<string, string>, soldBy: "Sold by", contract: "Agreement", pricingLabels: { promotion: "Promotion price", deal: "Weekly deal", staff: "Staff discount", member: "Member price" } as Record<string, string>,
     reportBookings: "Bookings",
     reportMembers: "Members",
     reportCoupons: "Coupons",
@@ -754,6 +808,9 @@ const copy = {
     staffSearch: "Search staff / username / role",
     staffPermissions: "Allowed actions",
     noPermissions: "No permissions",
+    paymentScope: "Sees slips, unpaid requests and refunds of", paymentScopeHint: "None ticked = everything · the super admin always sees everything", scopeAll: "Every service",
+    staffType: "Kind of staff (sales report)", lastLogin: "Last sign-in", loginHistory: "Sign-in history", never: "Never",
+    confirmSaveStaffTitle: "Save this staff account?", confirmAddStaffTitle: "Add this staff account?", loginOk: "Signed in", loginFailed: "Wrong password",
     saveFailed: "Save failed",
     deleteFailed: "Delete failed",
     networkFailed: "Could not reach the server. Check the connection and try again.",
@@ -780,11 +837,18 @@ const copy = {
     confirmOffCouponMessage: "Members can no longer buy it in the app. Turn it on again with Edit.",
     offCouponAction: "Turn off coupon",
     confirmOffContentTitle: "Turn off this content?",
+    confirmAddContentTitle: "Add this content?", confirmSaveContentTitle: "Save changes to this content?", confirmContentMessage: "Members see the new details in the app as soon as it is saved.", contentPriceLabel: "Price",
     confirmOffContentMessage: "It no longer shows in the member app. Turn it on again with Edit.",
     offContentAction: "Turn off content",
-    confirmOffTrainerTitle: "Turn off this trainer?",
-    confirmOffTrainerMessage: "The trainer no longer shows in the member app. Turn them on again with Edit.",
-    offTrainerAction: "Turn off trainer",
+    confirmOffTrainerTitle: "Move this trainer to history (left)?",
+    confirmOffTrainerMessage: "Nothing is deleted: the trainer leaves the member app and every detail and record is kept. If they come back, press Return to work; nothing has to be typed again.",
+    offTrainerAction: "Move to history",
+    employment: "Employment", employments: { active: "Working", suspended: "Suspended", left: "Left (history)" } as Record<string, string>, employmentNote: "Status note (e.g. on leave until March)",
+    workType: "Type", workTypes: { staff: "Staff", freelance: "Freelance" } as Record<string, string>, commissionRate: "Commission %",
+    trainerShow: "Show", trainerShows: { working: "Working and suspended", active: "Working", suspended: "Suspended", left: "Left (history)", all: "All" } as Record<string, string>,
+    sortBy: "Sort by", sorts: { order: "Set order", name: "Name", years: "Years of experience", price: "Price" } as Record<string, string>, sortAsc: "Low→high", sortDesc: "High→low",
+    restoreTrainer: "Return to work", confirmRestoreTitle: "Bring this trainer back to work?", confirmRestoreMessage: "Every detail comes back and they show in the member app again.", trainerRestored: "Trainer back at work",
+    trainerHistory: "Change history", noHistory: "No history yet", confirmSaveTrainerTitle: "Save this trainer?", confirmAddTrainerTitle: "Add this trainer?", yearsUnit: "yrs",
     confirmDeleteStaffTitle: "Delete this staff account?",
     confirmDeleteStaffMessage: "This account can no longer sign in to the back office.",
     deleteStaffAction: "Delete staff account",
@@ -821,6 +885,10 @@ const copy = {
     couponCreated: "Coupon created",
     couponUpdated: "Coupon updated",
     couponDeleted: "Coupon disabled",
+    couponPending: "Sent to a manager for approval; the coupon changes once approved (managers approve in the requests list above)",
+    shareLimit: "Shared by (people per scan)", shareOptions: { 1: "One person", 2: "2 people", 3: "3 people", 4: "4 people", 0: "Any number" } as Record<number, string>,
+    promoPrice: "Promotion price ฿ (blank = none)",
+    confirmSaveCouponTitle: "Save this coupon?", confirmAddCouponTitle: "Add this coupon?", confirmCouponMessage: "New prices and terms apply to the next purchases; coupons already sold do not change.", couponApprovalWarning: "This account is not a manager: a manager approves first",
     couponSearch: "Search coupon / code / category",
     couponType: "Coupon type",
     couponPreview: "Customer preview",
@@ -932,6 +1000,8 @@ const tabs = [
   ["bigscreen", "Big Screen", "bigscreen", Tv],
   ["scanner", "Scan QR", "scanner", ScanLine],
   ["trainers", "Trainers", "trainers", Dumbbell],
+  ["prices", "Prices & times", "prices", Tags],
+  ["icons", "Icons on/off", "icons", ToggleRight],
   ["audit", "Audit", "audit", ScrollText],
   ["security", "Security", "security", ShieldCheck],
   ["system", "System", "system", Server],
@@ -939,17 +1009,24 @@ const tabs = [
 ] as const satisfies readonly (readonly [string, string, string, LucideIcon])[];
 
 type AdminTab = (typeof tabs)[number][0];
-type ReportSection = "overview" | "finance" | "cashup" | "bookings" | "members" | "coupons" | "trainers" | "courts" | "engagement" | "audit";
-type AdminNavGroup = { labelTh: string; labelEn: string; items: AdminTab[] };
+type ReportSection = "overview" | "sales" | "finance" | "cashup" | "bookings" | "members" | "coupons" | "trainers" | "courts" | "engagement" | "audit";
+// Each group has its own colour (ภาพรวม 1.1 "เพิ่มสีสันระบบ แบ่งลักษณะ ประเภท การใช้งานให้ดูชัดเจนขึ้น"): the menu
+// icon, the page heading and the dashboard panels of a kind of work share it. Status keeps its own colours.
+type NavTone = "overview" | "counter" | "activity" | "sales" | "content" | "reports" | "team" | "system";
+type AdminNavGroup = { key: NavTone; labelTh: string; labelEn: string; items: AdminTab[] };
 
-const reportSectionIds = ["overview", "finance", "cashup", "bookings", "members", "coupons", "trainers", "courts", "engagement", "audit"] as const;
+const reportSectionIds = ["overview", "sales", "finance", "cashup", "bookings", "members", "coupons", "trainers", "courts", "engagement", "audit"] as const;
 const adminNavGroups: AdminNavGroup[] = [
-  { labelTh: "ภาพรวม", labelEn: "Overview", items: ["dashboard"] },
-  { labelTh: "งานบริการหลัก", labelEn: "Core Operations", items: ["bookings", "rank", "classes", "scanner", "members", "groups", "trainers", "coupons", "promotions", "content", "bigscreen"] },
-  { labelTh: "รายงานและวิเคราะห์", labelEn: "Reports & Analytics", items: ["reports", "analysis"] },
-  { labelTh: "ทีมงานและสิทธิ์", labelEn: "Team & Access", items: ["staff", "roles"] },
-  { labelTh: "ระบบและความปลอดภัย", labelEn: "System & Security", items: ["audit", "security", "system"] },
+  { key: "overview", labelTh: "ภาพรวม", labelEn: "Overview", items: ["dashboard"] },
+  { key: "counter", labelTh: "หน้าเคาน์เตอร์", labelEn: "Front counter", items: ["scanner", "bookings", "members"] },
+  { key: "activity", labelTh: "คลาสและกิจกรรม", labelEn: "Classes & activities", items: ["classes", "rank", "groups", "trainers"] },
+  { key: "sales", labelTh: "ราคา การขาย โปรโมชัน", labelEn: "Prices, sales & promotions", items: ["prices", "coupons", "promotions"] },
+  { key: "content", labelTh: "เนื้อหาแอป", labelEn: "App content", items: ["content", "bigscreen", "icons"] },
+  { key: "reports", labelTh: "รายงานและวิเคราะห์", labelEn: "Reports & analytics", items: ["reports", "analysis"] },
+  { key: "team", labelTh: "ทีมงานและสิทธิ์", labelEn: "Team & access", items: ["staff", "roles"] },
+  { key: "system", labelTh: "ระบบและความปลอดภัย", labelEn: "System & security", items: ["audit", "security", "system"] },
 ];
+const toneOf = (tab: AdminTab): NavTone => adminNavGroups.find((group) => group.items.includes(tab))?.key ?? "overview";
 
 function pageDescription(tab: AdminTab, lang: Lang) {
   const descriptions = {
@@ -960,10 +1037,12 @@ function pageDescription(tab: AdminTab, lang: Lang) {
       bookings: "ติดตามรายการจอง เวลาใช้งาน ยอดชำระ และสถานะสนาม",
       rank: "รอบ Buffet Rank / Open Run ผู้เล่น การจัดคู่ บันทึกผล คะแนน ELO รางวัล และห้องตามระดับฝีมือ",
       bigscreen: "ผังรายการถ่ายทอดสดบนจอยักษ์ วันนี้/พรุ่งนี้ พร้อมโซนจอ",
-      classes: "คลาส HYROX · Pilates · Airfit · Service Class เวลาเรียน ที่รับ ผู้สอน ห้อง ตารางรายสัปดาห์ และรายชื่อผู้จองแต่ละรอบ",
+      classes: "คลาส CrossFit · Pilates · Airfit · Service Class เวลาเรียน ที่รับ ผู้สอน ห้อง ตารางรายสัปดาห์ และรายชื่อผู้จองแต่ละรอบ",
       promotions: "ดีลประจำสัปดาห์ แพ็กเกจราคา Member และรายชื่อสมาชิก PPA สำหรับยืนยัน OTP",
       groups: "ก๊วนที่สมาชิกสร้าง รูป คำอธิบาย สมาชิก การปิดก๊วน และ Coin ของก๊วนที่รอรับที่เคาน์เตอร์",
-      trainers: "จัดการโปรไฟล์ รูปภาพ ราคา และสถานะเทรนเนอร์ของสปอร์ตคอมเพล็กซ์",
+      trainers: "โปรไฟล์ ราคา และสถานะเทรนเนอร์ ทั้งที่ทำงานอยู่ พักงาน และออกไปแล้ว (เก็บประวัติไว้เสมอ)",
+      prices: "ราคาทุกรายการในที่เดียว: ราคาปกติ ราคาโปรโมชันพร้อมวันที่ ราคาสนามกลางวัน/กลางคืน และเวลาเปิด-ปิดจอง",
+      icons: "เปิด/ปิดไอคอนในแอปสมาชิกและเมนูหลังบ้าน เมื่อบริการใดยังไม่เปิดหรือไม่ได้ใช้งาน",
       content: "จัดการ banner, promotion, class schedule, live TV, membership และ screen จาก prototype",
       coupons: "ตรวจสอบคูปอง หมวดหมู่ ราคา และการใช้งาน",
       reports: "วิเคราะห์ข้อมูลรายงานพร้อมตัวกรอง สรุปรวม และส่งออก CSV",
@@ -981,10 +1060,12 @@ function pageDescription(tab: AdminTab, lang: Lang) {
       bookings: "Track bookings, session times, payments, and court states.",
       rank: "Buffet Rank / Open Run sessions: players, pairing, results, ELO ratings, prizes and rooms by level.",
       bigscreen: "Program guide of the big screens for today and tomorrow, with the screen zone.",
-      classes: "HYROX · Pilates · Airfit · Service Class: times, places, instructors, rooms, the weekly timetable and who booked each class time.",
+      classes: "CrossFit · Pilates · Airfit · Service Class: times, places, instructors, rooms, the weekly timetable and who booked each class time.",
       promotions: "Weekly deals, Member-price packages and the PPA member list for the OTP check.",
       groups: "Groups made by members: photos, descriptions, members, closing a group and group Coins waiting at the counter.",
-      trainers: "Manage trainer profiles, photos, prices, and active status.",
+      trainers: "Trainer profiles, prices and status: working, suspended and former trainers (history is always kept).",
+      prices: "Every price in one place: regular and promotion prices with dates, court day/night rates and booking hours.",
+      icons: "Switch member app icons and back-office menus off while a service is not running.",
       content: "Manage banners, promotions, class schedules, live TV, membership, and prototype screens.",
       coupons: "Review coupons, categories, pricing, and usage.",
       reports: "Analyze reports with filters, summaries, and CSV export.",
@@ -1002,6 +1083,7 @@ function pageDescription(tab: AdminTab, lang: Lang) {
 function reportMenu(t: typeof copy[Lang]): [ReportSection, string, string][] {
   return [
     ["overview", t.reportOverview, "📌"],
+    ["sales", t.reportSales, "💹"],
     ["finance", t.reportFinance, "💳"],
     ["cashup", t.reportCashup, "🧮"],
     ["bookings", t.reportBookings, "📅"],
@@ -1042,7 +1124,10 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
       previous?.focus();
     };
   }, [menuOpen]);
-  const canAccessTab = useCallback((id: string) => data.currentAdmin?.roleCode === "super_admin" || canAccessSection(id, (permission) => Boolean(data.currentAdmin?.permissionCodes.includes(permission))), [data.currentAdmin]);
+  // A menu switched off in เปิด/ปิดไอคอน is hidden for every account (the dashboard and the switch page stay).
+  const hiddenMenus = useMemo(() => new Set(data.menuHidden || []), [data.menuHidden]);
+  const canAccessTab = useCallback((id: string) => !hiddenMenus.has(id) && (data.currentAdmin?.roleCode === "super_admin" || canAccessSection(id, (permission) => Boolean(data.currentAdmin?.permissionCodes.includes(permission)))), [data.currentAdmin, hiddenMenus]);
+  const canAccessTabPermission = (permission: string) => data.currentAdmin?.roleCode === "super_admin" || Boolean(data.currentAdmin?.permissionCodes.includes(permission));
   const [tab, setTab] = useState<AdminTab>(isAdminTab(initialTab) ? initialTab : "dashboard");
   const initialReport = isReportSection(initialReportSection || null) ? initialReportSection as ReportSection : "overview";
   const [reportSection, setReportSection] = useState<ReportSection>(initialReport);
@@ -1064,6 +1149,7 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
   const [roleRows, setRoleRows] = useState(data.roles);
   const [permissionRows, setPermissionRows] = useState(data.permissions);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [appsOpen, setAppsOpen] = useState(false);
   const t = copy[lang];
 
   useEffect(() => {
@@ -1136,7 +1222,7 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
           </div>
           <nav>
             {adminNavGroups.filter((group) => group.items.some(canAccessTab)).map((group) => (
-              <section className="admin-nav-section" key={group.labelEn}>
+              <section className="admin-nav-section" key={group.labelEn} data-tone={group.key}>
                 {group.items.length > 1 ? <p>{lang === "th" ? group.labelTh : group.labelEn}</p> : null}
                 {group.items.filter(canAccessTab).map((itemId) => {
                   const item = tabs.find(([id]) => id === itemId);
@@ -1181,18 +1267,20 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
             </p>
             <div className="admin-navbar-actions">
               {currentAdmin ? (
-                <UserMenu admin={currentAdmin} lang={lang} theme={theme} t={t} onLang={setLang} onTheme={setTheme} onLogout={logout} onOpenProfile={() => setProfileOpen(true)} />
+                <UserMenu admin={currentAdmin} lang={lang} theme={theme} t={t} onLang={setLang} onTheme={setTheme} onLogout={logout} onOpenProfile={() => setProfileOpen(true)} onOpenApps={() => setAppsOpen(true)} />
               ) : null}
             </div>
           </header>
 
+          {appsOpen ? <AdminAppsHelp lang={lang} onClose={() => setAppsOpen(false)} /> : null}
           {profileOpen && currentAdmin ? (
             <ProfileModal admin={currentAdmin} adminKey={adminKey} lang={lang} onClose={() => setProfileOpen(false)} onProfileSaved={(updated) => setStaffRows((existing) => [...existing.filter((row) => !updated.some((item) => item.id === row.id)), ...updated])} t={t} />
           ) : null}
 
           {/* The dashboard has its own header (date, last update, refresh). */}
-          {tab !== "dashboard" ? <header className="admin-top">
+          {tab !== "dashboard" ? <header className="admin-top" data-tone={toneOf(tab)}>
             <div>
+              <small className="admin-top-group">{(() => { const group = adminNavGroups.find((item) => item.key === toneOf(tab)); return group ? (lang === "th" ? group.labelTh : group.labelEn) : ""; })()}</small>
               <h1>{currentTitle}</h1>
               <span>{currentDescription}</span>
             </div>
@@ -1242,9 +1330,9 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
               t={t}
             />
           )}
-          {tab === "reports" && <Reports adminKey={adminKey} data={{ ...data, payments: paymentRows }} lang={lang} onPaymentsChange={setPaymentRows} section={reportSection} t={t} />}
+          {tab === "reports" && <Reports adminKey={adminKey} data={{ ...data, payments: paymentRows }} lang={lang} onPaymentsChange={setPaymentRows} onOpenSection={goReport} section={reportSection} t={t} />}
           {tab === "content" && <ContentManager adminKey={adminKey} lang={lang} rows={contentRows} setRows={setContentRows} t={t} />}
-          {tab === "coupons" && <CouponManager adminKey={adminKey} lang={lang} rows={couponRows} setRows={setCouponRows} t={t} />}
+          {tab === "coupons" && <CouponManager adminKey={adminKey} approver={Boolean(data.approver)} lang={lang} rows={couponRows} setRows={setCouponRows} t={t} />}
           {tab === "scanner" && <AdminQrScanner lang={lang} />}
           {tab === "bookings" && <BookingManager adminKey={adminKey} courts={courtRows} lang={lang} rows={bookingRows} setCourts={setCourtRows} setRows={setBookingRows} t={t} />}
           {tab === "rank" && <AdminRank lang={lang} />}
@@ -1252,6 +1340,8 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
           {tab === "classes" && <AdminClasses lang={lang} />}
           {tab === "promotions" && <AdminPromotions lang={lang} />}
           {tab === "groups" && <AdminGroups lang={lang} />}
+          {tab === "prices" && <AdminPrices lang={lang} onOpen={(page) => goTab(canAccessTab(page) ? page : "prices")} />}
+          {tab === "icons" && <AdminIcons lang={lang} canApp={canAccessTabPermission("content.manage")} canMenu={canAccessTabPermission("settings.manage")} />}
           {tab === "trainers" && (
             <TrainerManager
               adminKey={adminKey}
@@ -1273,7 +1363,7 @@ export function AdminConsole({ adminKey, data, initialReportSection, initialTab 
 
 // Account menu in the top bar: a native popover (top layer, Esc and outside click close it,
 // focus returns to the trigger). Profile, language, theme and sign-out live here.
-function UserMenu({ admin, lang, theme, t, onLang, onTheme, onLogout, onOpenProfile }: {
+function UserMenu({ admin, lang, theme, t, onLang, onTheme, onLogout, onOpenProfile, onOpenApps }: {
   admin: AdminStaff;
   lang: Lang;
   theme: Theme;
@@ -1282,6 +1372,7 @@ function UserMenu({ admin, lang, theme, t, onLang, onTheme, onLogout, onOpenProf
   onTheme: (value: Theme) => void;
   onLogout: () => void;
   onOpenProfile: () => void;
+  onOpenApps: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -1311,6 +1402,7 @@ function UserMenu({ admin, lang, theme, t, onLang, onTheme, onLogout, onOpenProf
           <div><b>{admin.displayName}</b><small>{role} · {admin.username}</small></div>
         </div>
         <button type="button" className="admin-menu-item" onClick={() => { close(); onOpenProfile(); }}><UserRound aria-hidden="true" />{t.editProfileLong}</button>
+        <button type="button" className="admin-menu-item" onClick={() => { close(); onOpenApps(); }}><MonitorSmartphone aria-hidden="true" />{t.appsHelp}</button>
         <div className="admin-menu-row"><span>{t.language}</span><Segment label={t.language} value={lang} options={[["th", "ไทย"], ["en", "EN"]]} onChange={(value) => onLang(value as Lang)} /></div>
         <div className="admin-menu-row"><span>{t.theme}</span><Segment label={t.theme} value={theme} options={[["light", t.light], ["dark", t.dark]]} onChange={(value) => onTheme(value as Theme)} /></div>
         <hr className="admin-menu-separator" />
@@ -1493,6 +1585,12 @@ function BookingManager({
     sortOrder: 0,
     notes: "",
     status: "available",
+    isPublic: true,
+    statusNote: "",
+    promoRate: 0,
+    promoNightRate: 0,
+    promoFrom: "",
+    promoUntil: "",
   });
   const filteredBookings = useMemo(() => {
     const needle = bookingSearch.trim().toLowerCase();
@@ -1530,22 +1628,40 @@ function BookingManager({
   const resetCourt = () => {
     setEditingCourtId(null);
     setCourtError("");
-    setCourtForm({ sportId: sportOptions[0]?.id || 1, name: "", zone: "Main", capacity: 4, surface: "", hourlyRate: 0, nightRate: 0, courtKind: "", sharedSpace: "", sortOrder: 0, notes: "", status: "available" });
+    setCourtForm({ sportId: sportOptions[0]?.id || 1, name: "", zone: "Main", capacity: 4, surface: "", hourlyRate: 0, nightRate: 0, courtKind: "", sharedSpace: "", sortOrder: 0, notes: "", status: "available", isPublic: true, statusNote: "", promoRate: 0, promoNightRate: 0, promoFrom: "", promoUntil: "" });
   };
   const editCourt = (court: AdminCourt) => {
     setEditingCourtId(court.id);
     setCourtError("");
-    setCourtForm({ sportId: court.sportId || sportOptions[0]?.id || 1, name: court.name, zone: court.zone || "Main", capacity: Number(court.capacity || 4), surface: court.surface || "", hourlyRate: Number(court.hourlyRate || 0), nightRate: Number(court.nightRate || 0), courtKind: court.courtKind || "", sharedSpace: court.sharedSpace || "", sortOrder: Number(court.sortOrder || 0), notes: court.notes || "", status: court.status });
+    setCourtForm({ sportId: court.sportId || sportOptions[0]?.id || 1, name: court.name, zone: court.zone || "Main", capacity: Number(court.capacity || 4), surface: court.surface || "", hourlyRate: Number(court.hourlyRate || 0), nightRate: Number(court.nightRate || 0), courtKind: court.courtKind || "", sharedSpace: court.sharedSpace || "", sortOrder: Number(court.sortOrder || 0), notes: court.notes || "", status: court.status, isPublic: court.isPublic === undefined || court.isPublic === null ? true : Boolean(Number(court.isPublic)), statusNote: court.statusNote || "", promoRate: Number(court.promoRate || 0), promoNightRate: Number(court.promoNightRate || 0), promoFrom: court.promoFrom || "", promoUntil: court.promoUntil || "" });
     setCourtModalOpen(true);
   };
+  // Every save asks first (5.1 "popup เตือนยืนยันการ เพิ่ม/ลบ/แก้ไข ควรมีทุกฟังชั่นในระบบหลังบ้าน").
   const submitCourt = async () => {
     setCourtError("");
-    const sent = await adminSend<{ courts: AdminCourt[] }>(adminKey, "/api/admin/courts", { method: editingCourtId ? "PUT" : "POST", body: JSON.stringify({ ...courtForm, id: editingCourtId || undefined }) }, t, t.saveFailed);
+    const sportName = sportOptions.find((sport) => sport.id === courtForm.sportId)?.name || "";
+    const details: [string, string][] = [[t.courtName, `${sportName} · ${courtForm.name}`], [t.status, statusLabel(courtForm.status, t)], [t.isPublic, courtForm.isPublic ? t.publicOn : t.publicOff], [t.capacity, String(courtForm.capacity)], [t.hourlyRate, `${money(courtForm.hourlyRate, lang)} / ${money(courtForm.nightRate, lang)} ฿`]];
+    if (courtForm.promoRate || courtForm.promoNightRate) details.push([t.promoRate, `${money(courtForm.promoRate, lang)} / ${money(courtForm.promoNightRate, lang)} ฿ ${courtForm.promoFrom || "…"} – ${courtForm.promoUntil || "…"}`]);
+    if (courtForm.status !== "available" && courtForm.statusNote) details.push([t.statusNote, courtForm.statusNote]);
+    if (!(await confirm({ title: editingCourtId ? t.confirmSaveCourtTitle : t.confirmAddCourtTitle, message: t.confirmCourtMessage, details, confirmLabel: editingCourtId ? t.save : t.addCourt }))) return;
+    const body = { ...courtForm, promoRate: courtForm.promoRate || null, promoNightRate: courtForm.promoNightRate || null, promoFrom: courtForm.promoFrom || null, promoUntil: courtForm.promoUntil || null, id: editingCourtId || undefined };
+    const sent = await adminSend<{ courts: AdminCourt[]; pending?: boolean; message?: string }>(adminKey, "/api/admin/courts", { method: editingCourtId ? "PUT" : "POST", body: JSON.stringify(body) }, t, t.saveFailed);
     if (!sent.ok) return setCourtError(sent.message);
     setCourts(sent.data.courts);
-    notify("success", editingCourtId ? t.courtUpdated : t.courtCreated);
+    if (sent.data.pending) notify("info", t.courtPending);
+    else notify("success", editingCourtId ? t.courtUpdated : t.courtCreated);
     resetCourt();
     setCourtModalOpen(false);
+  };
+  // ระบบจอง 2.1: one tap makes a court public in the app, or counter-only.
+  const togglePublic = async (court: AdminCourt) => {
+    const nowPublic = court.isPublic === undefined || court.isPublic === null ? true : Boolean(Number(court.isPublic));
+    if (!(await confirm({ title: t.togglePublicTitle, details: [[t.courtName, `${court.sportName} · ${court.name}`], [t.isPublic, nowPublic ? t.togglePublicOff : t.togglePublicOn]], confirmLabel: nowPublic ? t.togglePublicOff : t.togglePublicOn, danger: nowPublic }))) return;
+    const body = { sportId: court.sportId, name: court.name, zone: court.zone || "", capacity: Number(court.capacity || 4), surface: court.surface || "", hourlyRate: court.hourlyRate || null, nightRate: court.nightRate || null, promoRate: court.promoRate || null, promoNightRate: court.promoNightRate || null, promoFrom: court.promoFrom || null, promoUntil: court.promoUntil || null, courtKind: court.courtKind || "", sharedSpace: court.sharedSpace || "", sortOrder: Number(court.sortOrder || 0), notes: court.notes || "", status: court.status, isPublic: !nowPublic, statusNote: court.statusNote || "", id: court.id };
+    const sent = await adminSend<{ courts: AdminCourt[] }>(adminKey, "/api/admin/courts", { method: "PUT", body: JSON.stringify(body) }, t, t.saveFailed);
+    if (!sent.ok) return notify("error", sent.message);
+    setCourts(sent.data.courts);
+    notify("success", t.courtUpdated);
   };
   const removeCourt = async (court: AdminCourt) => {
     if (!(await confirm({ title: t.confirmHideCourtTitle, message: t.confirmHideCourtMessage, details: [[t.courtName, `${court.sportName} · ${court.name}`]], confirmLabel: t.hideCourtAction, danger: true }))) return;
@@ -1589,8 +1705,11 @@ function BookingManager({
         <div className="admin-court-grid">
           {filteredCourts.map((court) => (
             <article key={court.id}>
-              <div><b>{court.name}</b><span>{court.sportName} · {court.zone || "-"}{court.courtKind ? ` · ${court.courtKind}` : ""}</span><small>{t.capacity} {court.capacity || 0} · {court.surface || "-"} · {court.hourlyRate ? `${money(court.hourlyRate, lang)}${court.nightRate ? `/${money(court.nightRate, lang)}` : ""} ฿` : "-"}{court.sharedSpace ? ` · ${court.sharedSpace}` : ""}</small></div>
-              <Badge tone={court.status === "available" ? "good" : court.status === "maintenance" ? "warn" : "bad"}>{statusLabel(court.status, t)}</Badge>
+              <div><b>{court.name}</b><span>{court.sportName} · {court.zone || "-"}{court.courtKind ? ` · ${court.courtKind}` : ""}</span><small>{t.capacity} {court.capacity || 0} · {court.surface || "-"} · {court.hourlyRate ? `${money(court.hourlyRate, lang)}${court.nightRate ? `/${money(court.nightRate, lang)}` : ""} ฿` : "-"}{court.promoRate || court.promoNightRate ? ` · ${t.promoRate} ${money(court.promoRate || 0, lang)}/${money(court.promoNightRate || 0, lang)}` : ""}{court.sharedSpace ? ` · ${court.sharedSpace}` : ""}</small>{court.status !== "available" && court.statusNote ? <small className="admin-court-note">{court.statusNote}</small> : null}</div>
+              <div className="admin-court-badges">
+                <Badge tone={court.status === "available" ? "good" : court.status === "maintenance" ? "warn" : "bad"}>{statusLabel(court.status, t)}</Badge>
+                {court.status !== "hidden" ? <label className="admin-public-switch"><input type="checkbox" role="switch" checked={court.isPublic === undefined || court.isPublic === null ? true : Boolean(Number(court.isPublic))} onChange={() => void togglePublic(court)} /><span>{court.isPublic === undefined || court.isPublic === null || Number(court.isPublic) ? t.publicOn : t.publicOff}</span></label> : null}
+              </div>
               <div className="admin-row-actions"><button type="button" onClick={() => editCourt(court)}>{t.edit}</button><button className="danger" type="button" onClick={() => removeCourt(court)}>{t.delete}</button></div>
             </article>
           ))}
@@ -1607,14 +1726,20 @@ function BookingManager({
               <label>{t.sport}<select value={courtForm.sportId} onChange={(event) => setCourtForm({ ...courtForm, sportId: Number(event.target.value) })}>{sportOptions.map((sport) => <option key={sport.id} value={sport.id}>{sport.name}</option>)}</select></label>
               <label>{t.courtName}<input value={courtForm.name} onChange={(event) => setCourtForm({ ...courtForm, name: event.target.value })} /></label>
               <label>{t.zone}<input value={courtForm.zone} onChange={(event) => setCourtForm({ ...courtForm, zone: event.target.value })} /></label>
-              <label>{t.capacity}<input type="number" value={courtForm.capacity} onChange={(event) => setCourtForm({ ...courtForm, capacity: Number(event.target.value) })} /></label>
+              <label>{t.capacity}<input type="number" min={1} max={40} value={courtForm.capacity} onChange={(event) => setCourtForm({ ...courtForm, capacity: Number(event.target.value) })} />{sportOptions.find((sport) => sport.id === courtForm.sportId)?.name === "แบดมินตัน" ? <small>{t.capacityHint}</small> : null}</label>
               <label>{t.surface}<input value={courtForm.surface} onChange={(event) => setCourtForm({ ...courtForm, surface: event.target.value })} /></label>
               <label>{t.hourlyRate}<input type="number" value={courtForm.hourlyRate} onChange={(event) => setCourtForm({ ...courtForm, hourlyRate: Number(event.target.value) })} /></label>
               <label>{t.nightRate}<input type="number" value={courtForm.nightRate} onChange={(event) => setCourtForm({ ...courtForm, nightRate: Number(event.target.value) })} /></label>
+              <label>{t.promoRate}<input type="number" min={0} value={courtForm.promoRate || ""} placeholder="-" onChange={(event) => setCourtForm({ ...courtForm, promoRate: Number(event.target.value) })} /></label>
+              <label>{t.promoNightRate}<input type="number" min={0} value={courtForm.promoNightRate || ""} placeholder="-" onChange={(event) => setCourtForm({ ...courtForm, promoNightRate: Number(event.target.value) })} /></label>
+              <label>{t.promoFrom}<input type="date" value={courtForm.promoFrom} onChange={(event) => setCourtForm({ ...courtForm, promoFrom: event.target.value })} /></label>
+              <label>{t.promoUntil}<input type="date" value={courtForm.promoUntil} onChange={(event) => setCourtForm({ ...courtForm, promoUntil: event.target.value })} /></label>
               <label>{t.courtKind}<input value={courtForm.courtKind} maxLength={40} onChange={(event) => setCourtForm({ ...courtForm, courtKind: event.target.value })} /></label>
               <label className="wide">{t.sharedSpace}<input value={courtForm.sharedSpace} maxLength={120} onChange={(event) => setCourtForm({ ...courtForm, sharedSpace: event.target.value.toLowerCase() })} /><small>{t.sharedSpaceHint}</small></label>
               <label>{t.sortOrder}<input type="number" value={courtForm.sortOrder} onChange={(event) => setCourtForm({ ...courtForm, sortOrder: Number(event.target.value) })} /></label>
               <label>{t.status}<select value={courtForm.status} onChange={(event) => setCourtForm({ ...courtForm, status: event.target.value })}><option value="available">{t.statuses.available}</option><option value="maintenance">{t.statuses.maintenance}</option><option value="hidden">{t.statuses.hidden}</option></select></label>
+              <label className="admin-inline-check">{t.isPublic}<input type="checkbox" role="switch" checked={courtForm.isPublic} onChange={(event) => setCourtForm({ ...courtForm, isPublic: event.target.checked })} /><small>{t.isPublicHint}</small></label>
+              {courtForm.status === "maintenance" ? <label className="wide">{t.statusNote}<input value={courtForm.statusNote} maxLength={160} placeholder={t.statusNoteHint} onChange={(event) => setCourtForm({ ...courtForm, statusNote: event.target.value })} /><small>{t.statusNoteHint}</small></label> : null}
               <label className="wide">{t.notes}<textarea value={courtForm.notes} onChange={(event) => setCourtForm({ ...courtForm, notes: event.target.value })} /></label>
               {courtError ? <AdminNotice tone="error">{courtError}</AdminNotice> : null}
               <div className="admin-form-actions"><button type="button" onClick={submitCourt}>{t.save}</button><button type="button" className="ghost" onClick={() => { resetCourt(); setCourtModalOpen(false); }}>{t.cancel}</button></div>
@@ -1630,7 +1755,7 @@ function TrainerTable({ rows, lang, t }: { rows: AdminTrainer[]; lang: Lang; t: 
   return <table><thead><tr><th>{t.imagePreview}</th><th>{t.cols.trainer}</th><th>{t.cols.role}</th><th>{t.experience}</th><th className="num">{t.cols.startPrice}</th><th>{t.cols.status}</th></tr></thead><tbody>{rows.map((r) => <tr key={r.id}><td><TrainerPhoto row={r} /></td><td>{r.name}<small>{r.nickname} · {r.slug}</small></td><td>{r.role}</td><td>{r.experience}</td><td className="num">{money(r.startPrice, lang)} ฿</td><td><Badge tone={r.active ? "good" : "bad"}>{statusLabel(r.active ? "active" : "off", t)}</Badge></td></tr>)}</tbody></table>;
 }
 
-function PaymentTable({ adminKey, canManage, rows, lang, onPaymentsChange, t, emptyText }: { adminKey?: string; canManage: boolean; rows: AdminPayment[]; lang: Lang; onPaymentsChange?: (rows: AdminPayment[]) => void; t: typeof copy[Lang]; emptyText?: string }) {
+function PaymentTable({ adminKey, canManage, rows, lang, onPaymentsChange, t, emptyText, showChannel = false }: { adminKey?: string; canManage: boolean; rows: AdminPayment[]; lang: Lang; onPaymentsChange?: (rows: AdminPayment[]) => void; t: typeof copy[Lang]; emptyText?: string; showChannel?: boolean }) {
   const { notify, confirm } = useAdminFeedback();
   const [busy, setBusy] = useState(false);
   // One inline form at a time: cancel a waiting payment (with a reason) or record a refund.
@@ -1679,14 +1804,15 @@ function PaymentTable({ adminKey, canManage, rows, lang, onPaymentsChange, t, em
     <>
       {emptyText && !rows.length ? <p className="dash-empty">{emptyText}</p> : null}
       {!emptyText || rows.length ? <table>
-        <thead><tr><th>{t.cols.payment}</th><th>{t.cols.member}</th><th>{t.cols.method}</th><th className="num">{t.cols.amount}</th><th>{t.cols.status}</th><th>{t.action}</th></tr></thead>
+        <thead><tr><th>{t.cols.payment}</th><th>{t.cols.member}</th>{showChannel ? <th>{t.channel}</th> : null}<th>{t.cols.method}</th><th className="num">{t.cols.amount}</th><th>{t.cols.status}</th><th>{t.action}</th></tr></thead>
         <tbody>{rows.map((r) => (
           <Fragment key={r.paymentNo}>
             <tr>
               <td>{r.paymentNo}<small>{paymentItemLabel(r, lang)}</small><small>{formatDate(r.paidAt || r.createdAt || "", lang)}</small>{canManage && r.slipUploadedAt ? <a className="admin-slip-link" href={`/api/admin/payments/slip?paymentNo=${encodeURIComponent(r.paymentNo)}`} target="_blank" rel="noopener noreferrer">{t.viewSlip} · {formatDate(r.slipUploadedAt, lang)}</a> : null}{canManage && Number(r.previousSlipCount) > 0 ? <span className="admin-slip-previous">{Array.from({ length: Math.min(Number(r.previousSlipCount), 10) }, (_, index) => <a key={index} href={`/api/admin/payments/slip?paymentNo=${encodeURIComponent(r.paymentNo)}&previous=${index}`} target="_blank" rel="noopener noreferrer">{t.previousSlip} {index + 1}</a>)}</span> : null}</td>
               <td>{r.displayName}</td>
+              {showChannel ? <td><span className={`admin-channel ${r.channel === "counter" ? "counter" : "app"}`}>{t.channels[r.channel === "counter" ? "counter" : "app"]}</span>{r.soldByName ? <small>{t.soldBy} {r.soldByName}</small> : null}</td> : null}
               <td>{t.methods[r.method as keyof typeof t.methods] || r.method}</td>
-              <td className="num">{money(r.amount, lang)} ฿</td>
+              <td className="num">{r.regularPrice && Number(r.regularPrice) > Number(r.amount) ? <s className="admin-regular-price">{money(Number(r.regularPrice), lang)}</s> : null}{money(r.amount, lang)} ฿{r.pricing && r.pricing !== "regular" ? <small>{t.pricingLabels[r.pricing] || r.pricing}</small> : null}</td>
               <td>
                 {r.refundStatus === "pending" && r.status === "cancelled" ? <Badge tone="warn">{t.refundPending}</Badge> : <Badge tone={r.status === "paid" ? "good" : r.status === "failed" || r.status === "cancelled" ? "bad" : r.status === "refunded" ? "neutral" : "warn"}>{r.status === "created" ? t.awaitingConfirmation : statusLabel(r.status, t)}</Badge>}
                 {r.cancelReason ? <small>{r.cancelReason}</small> : null}
@@ -1696,11 +1822,12 @@ function PaymentTable({ adminKey, canManage, rows, lang, onPaymentsChange, t, em
                 {r.status === "created" && actionable ? <button type="button" className="danger" disabled={busy} aria-expanded={form?.paymentNo === r.paymentNo} onClick={() => setForm({ paymentNo: r.paymentNo, mode: "cancel", preset: t.cancelReasons[0], text: "" })}>{t.paymentCancel}</button> : null}
                 {r.status === "cancelled" && r.refundStatus === "pending" && actionable ? <button type="button" disabled={busy} aria-expanded={form?.paymentNo === r.paymentNo} onClick={() => setForm({ paymentNo: r.paymentNo, mode: "refund", preset: "", text: "" })}>{t.recordRefund}</button> : null}
                 {r.status === "paid" ? <a className="admin-button" href={`/AdminConsole/receipt/${encodeURIComponent(r.paymentNo)}`} target="_blank" rel="noopener">{t.receipt}</a> : null}
+                {r.contractId ? <a className="admin-button" href={`/AdminConsole/contract/${r.contractId}`} target="_blank" rel="noopener">{t.contract}</a> : null}
               </td>
             </tr>
             {form?.paymentNo === r.paymentNo ? (
               <tr className="payment-action-row">
-                <td colSpan={6}>
+                <td colSpan={showChannel ? 7 : 6}>
                   <form className="payment-action-form" onSubmit={(event) => { event.preventDefault(); if (form.mode === "cancel" && !formReason) return; void updatePayment(r.paymentNo, form.mode === "cancel" ? "cancelled" : "refunded", formReason || undefined); }}>
                     {form.mode === "cancel" ? (
                       <>
@@ -1816,17 +1943,20 @@ function sumReportAmount<T>(rows: T[]) {
 
 function CouponManager({
   adminKey,
+  approver,
   lang,
   rows,
   setRows,
   t,
 }: {
   adminKey: string;
+  approver: boolean;
   lang: Lang;
   rows: AdminCoupon[];
   setRows: (rows: AdminCoupon[]) => void;
   t: typeof copy[Lang];
 }) {
+  const [approvalsKey, setApprovalsKey] = useState(0);
   const { notify, confirm } = useAdminFeedback();
   const [formError, setFormError] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -1844,19 +1974,26 @@ function CouponManager({
     active: true,
     sortOrder: 0,
     metadataText: "{}",
+    shareLimit: 1,
+    promoPrice: 0,
+    promoFrom: "",
+    promoUntil: "",
   });
   const filteredRows = useMemo(() => {
     const needle = couponSearch.trim().toLowerCase();
     if (!needle) return rows;
     return rows.filter((row) => `${row.code} ${row.name} ${row.category} ${row.price} ${row.totalUses} ${row.validityDays}`.toLowerCase().includes(needle));
   }, [couponSearch, rows]);
+  const metaOf = (value: AdminCoupon["metadata"]) => {
+    try { return (typeof value === "string" ? JSON.parse(value || "{}") : value || {}) as Record<string, unknown>; } catch { return {}; }
+  };
   const totalPages = Math.max(Math.ceil(filteredRows.length / perPage), 1);
   const currentPage = Math.min(page, totalPages);
   const pagedRows = filteredRows.slice((currentPage - 1) * perPage, currentPage * perPage);
 
   const reset = () => {
     setEditingId(null);
-    setForm({ code: "", name: "", category: "fitness", price: 0, totalUses: 1, validityDays: 30, active: true, sortOrder: 0, metadataText: "{}" });
+    setForm({ code: "", name: "", category: "fitness", price: 0, totalUses: 1, validityDays: 30, active: true, sortOrder: 0, metadataText: "{}", shareLimit: 1, promoPrice: 0, promoFrom: "", promoUntil: "" });
   };
   const openCreate = () => {
     reset();
@@ -1865,7 +2002,8 @@ function CouponManager({
   };
   const edit = (row: AdminCoupon) => {
     setEditingId(row.id);
-    setForm({ code: row.code, name: row.name, category: row.category, price: Number(row.price || 0), totalUses: Number(row.totalUses || 1), validityDays: Number(row.validityDays || 30), active: Boolean(row.active), sortOrder: Number(row.sortOrder || 0), metadataText: formatMetadata(row.metadata) });
+    const meta = metaOf(row.metadata);
+    setForm({ code: row.code, name: row.name, category: row.category, price: Number(row.price || 0), totalUses: Number(row.totalUses || 1), validityDays: Number(row.validityDays || 30), active: Boolean(row.active), sortOrder: Number(row.sortOrder || 0), metadataText: formatMetadata(row.metadata), shareLimit: typeof meta.shareLimit === "number" ? meta.shareLimit : 1, promoPrice: Number(row.promoPrice || 0), promoFrom: row.promoFrom || "", promoUntil: row.promoUntil || "" });
     setFormError("");
     setModalOpen(true);
   };
@@ -1879,25 +2017,35 @@ function CouponManager({
       setFormError(t.metadataInvalid);
       return;
     }
-    const { metadataText: _metadataText, ...fields } = form;
+    const { metadataText: _metadataText, shareLimit, promoPrice, promoFrom, promoUntil, ...fields } = form;
     void _metadataText;
-    const sent = await adminSend<{ coupons: AdminCoupon[] }>(adminKey, "/api/admin/coupons", { method: editingId ? "PUT" : "POST", body: JSON.stringify({ ...fields, metadata, id: editingId || undefined }) }, t, t.saveFailed);
+    if (promoPrice && promoPrice >= fields.price) return setFormError(lang === "th" ? "ราคาโปรโมชันต้องต่ำกว่าราคาปกติ" : "The promotion price must be below the regular price");
+    // คูปอง 6.1: how many people one scan of the pack lets in (brochure "แชร์ได้ 2 คน" / "แชร์ได้ไม่จำกัด").
+    metadata = { ...metadata, shareLimit };
+    const details: [string, string][] = [[t.cols.coupon, `${fields.name} · ${fields.code}`], [t.cols.price, `${money(fields.price, lang)} ฿${promoPrice ? ` · ${t.promoPrice} ${money(promoPrice, lang)} ฿ ${promoFrom || "…"} – ${promoUntil || "…"}` : ""}`], [t.totalUses, `${fields.totalUses} · ${fields.validityDays} ${t.validityDays}`], [t.shareLimit, t.shareOptions[shareLimit] || String(shareLimit)], [t.status, fields.active ? t.active : t.inactive]];
+    if (!(await confirm({ title: editingId ? t.confirmSaveCouponTitle : t.confirmAddCouponTitle, message: t.confirmCouponMessage, details, warning: approver ? undefined : t.couponApprovalWarning, confirmLabel: editingId ? t.save : t.addCoupon }))) return;
+    const sent = await adminSend<{ coupons: AdminCoupon[]; pending?: boolean }>(adminKey, "/api/admin/coupons", { method: editingId ? "PUT" : "POST", body: JSON.stringify({ ...fields, metadata, promoPrice: promoPrice || null, promoFrom: promoFrom || null, promoUntil: promoUntil || null, id: editingId || undefined }) }, t, t.saveFailed);
     if (!sent.ok) return setFormError(sent.message);
     setRows(sent.data.coupons);
-    notify("success", editingId ? t.couponUpdated : t.couponCreated);
+    if (sent.data.pending) setApprovalsKey((value) => value + 1);
+    if (sent.data.pending) notify("info", t.couponPending);
+    else notify("success", editingId ? t.couponUpdated : t.couponCreated);
     reset();
     setModalOpen(false);
   };
   const remove = async (row: AdminCoupon) => {
-    if (!(await confirm({ title: t.confirmOffCouponTitle, message: t.confirmOffCouponMessage, details: [[t.cols.coupon, `${row.name} · ${row.code}`]], confirmLabel: t.offCouponAction, danger: true }))) return;
-    const sent = await adminSend<{ coupons: AdminCoupon[] }>(adminKey, `/api/admin/coupons?id=${row.id}`, { method: "DELETE" }, t, t.deleteFailed);
+    if (!(await confirm({ title: t.confirmOffCouponTitle, message: t.confirmOffCouponMessage, details: [[t.cols.coupon, `${row.name} · ${row.code}`]], warning: approver ? undefined : t.couponApprovalWarning, confirmLabel: t.offCouponAction, danger: true }))) return;
+    const sent = await adminSend<{ coupons: AdminCoupon[]; pending?: boolean }>(adminKey, `/api/admin/coupons?id=${row.id}`, { method: "DELETE" }, t, t.deleteFailed);
     if (!sent.ok) return notify("error", sent.message);
     setRows(sent.data.coupons);
-    notify("success", t.couponDeleted);
+    if (sent.data.pending) setApprovalsKey((value) => value + 1);
+    if (sent.data.pending) notify("info", t.couponPending);
+    else notify("success", t.couponDeleted);
   };
 
   return (
     <div className="admin-coupon-layout">
+      <AdminApprovals lang={lang} refreshKey={approvalsKey} onDecided={() => { void adminFetch(adminKey, "/api/admin/coupons", { method: "GET" }).then(async (response) => { if (response.ok) setRows((await response.json()).coupons); }); }} />
       <Panel title={t.couponList}>
         <div className="admin-list-toolbar">
           <input placeholder={t.couponSearch} value={couponSearch} onChange={(event) => { setCouponSearch(event.target.value); setPage(1); }} />
@@ -1908,7 +2056,7 @@ function CouponManager({
           {pagedRows.map((row) => (
             <article key={row.id}>
               <CouponPreview coupon={row} lang={lang} />
-              <div><b>{row.name}</b><span>{row.code} · {row.category}</span><small>{money(row.price, lang)} ฿ · {row.totalUses} {t.totalUses} · {row.validityDays} {t.validityDays}</small></div>
+              <div><b>{row.name}</b><span>{row.code} · {row.category} · {t.shareOptions[typeof metaOf(row.metadata).shareLimit === "number" ? Number(metaOf(row.metadata).shareLimit) : 1]}</span><small>{row.promoPrice ? <><s>{money(row.price, lang)}</s> {money(row.promoPrice, lang)} ฿ ({t.promoPrice.split(" ")[0]}{row.promoUntil ? ` ${t.promoUntil} ${row.promoUntil}` : ""})</> : `${money(row.price, lang)} ฿`} · {row.totalUses} {t.totalUses} · {row.validityDays} {t.validityDays}</small></div>
               <Badge tone={row.active ? "good" : "bad"}>{statusLabel(row.active ? "active" : "off", t)}</Badge>
               <div className="admin-row-actions"><button type="button" onClick={() => edit(row)}>{t.edit}</button><button className="danger" type="button" onClick={() => remove(row)}>{t.delete}</button></div>
             </article>
@@ -1932,6 +2080,10 @@ function CouponManager({
               <label>{t.cols.price}<input type="number" value={form.price} onChange={(event) => setForm({ ...form, price: Number(event.target.value) })} /></label>
               <label>{t.totalUses}<input type="number" value={form.totalUses} onChange={(event) => setForm({ ...form, totalUses: Number(event.target.value) })} /></label>
               <label>{t.validityDays}<input type="number" value={form.validityDays} onChange={(event) => setForm({ ...form, validityDays: Number(event.target.value) })} /></label>
+              <label>{t.shareLimit}<select value={form.shareLimit} onChange={(event) => setForm({ ...form, shareLimit: Number(event.target.value) })}>{[1, 2, 3, 4, 0].map((value) => <option key={value} value={value}>{t.shareOptions[value]}</option>)}</select></label>
+              <label>{t.promoPrice}<input type="number" min={0} value={form.promoPrice || ""} placeholder="-" onChange={(event) => setForm({ ...form, promoPrice: Number(event.target.value) })} /></label>
+              <label>{t.promoFrom}<input type="date" value={form.promoFrom} onChange={(event) => setForm({ ...form, promoFrom: event.target.value })} /></label>
+              <label>{t.promoUntil}<input type="date" value={form.promoUntil} onChange={(event) => setForm({ ...form, promoUntil: event.target.value })} /></label>
               <label>{t.status}<select value={form.active ? "active" : "off"} onChange={(event) => setForm({ ...form, active: event.target.value === "active" })}><option value="active">{t.active}</option><option value="off">{t.inactive}</option></select></label>
               <label>{t.sortOrder}<input type="number" value={form.sortOrder} onChange={(event) => setForm({ ...form, sortOrder: Number(event.target.value) })} /></label>
               <label className="wide">{t.metadata}<textarea placeholder='{"tab":"coupon","group":"c10","variant":"base","badge":"BEST SELLER"}' value={form.metadataText} onChange={(event) => setForm({ ...form, metadataText: event.target.value })} /></label>
@@ -2028,6 +2180,7 @@ function ContentManager({
       setFormError(t.metadataInvalid);
       return;
     }
+    if (!(await confirm({ title: editingId ? t.confirmSaveContentTitle : t.confirmAddContentTitle, message: t.confirmContentMessage, details: [[t.title, form.title], [t.contentType, `${form.contentType} · ${form.slug}`], ...(Number(form.price) ? [[t.contentPriceLabel, `${Number(form.price).toLocaleString(lang === "th" ? "th-TH" : "en-GB")} ฿`] as [string, string]] : [])], confirmLabel: t.save }))) return;
     const sent = await adminSend<{ contentItems: AdminContentItem[] }>(adminKey, "/api/admin/content", { method: editingId ? "PUT" : "POST", body: JSON.stringify({ ...form, metadata, id: editingId || undefined }) }, t, t.saveFailed);
     if (!sent.ok) return setFormError(sent.message);
     setRows(sent.data.contentItems);
@@ -2126,6 +2279,7 @@ function couponIcon(category: string) {
 
 function TrainerManager({
   adminKey,
+  lang,
   rows,
   setRows,
   t,
@@ -2140,44 +2294,42 @@ function TrainerManager({
   const [formError, setFormError] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({
-    slug: "",
-    name: "",
-    nickname: "",
-    role: "",
-    avatar: "🏋️",
-    imageUrl: "",
-    experience: "",
-    zodiac: "",
-    birthYear: 2537,
-    bloodType: "O",
-    contactPhone: "02-123-4567",
-    bio: "",
-    specialtiesText: "",
-    packagesText: "รายวัน | 1 ครั้ง · 1 ชม. | 1200\nรายสัปดาห์ | 5 ครั้ง/สัปดาห์ | 5400\nรายเดือน | 20 ครั้ง/เดือน | 20000",
-    weeklyScheduleText: "จันทร์ | 13 | 08:00 | available\nจันทร์ | 13 | 18:00 | available\nพุธ | 15 | 19:30 | full",
-    socialLine: "",
-    certificationsText: "",
-    startPrice: 0,
-    sortOrder: 0,
-    active: true,
-  });
+  const blank = { slug: "", name: "", nickname: "", role: "", avatar: "🏋️", imageUrl: "", experience: "", zodiac: "", birthYear: 2537, bloodType: "O", contactPhone: "02-123-4567", bio: "", specialtiesText: "", packagesText: "รายวัน | 1 ครั้ง · 1 ชม. | 1200\nรายสัปดาห์ | 5 ครั้ง/สัปดาห์ | 5400\nรายเดือน | 20 ครั้ง/เดือน | 20000", weeklyScheduleText: "จันทร์ | 13 | 08:00 | available\nจันทร์ | 13 | 18:00 | available\nพุธ | 15 | 19:30 | full", socialLine: "", certificationsText: "", startPrice: 0, sortOrder: 0, active: true, employment: "active" as "active" | "suspended" | "left", employmentNote: "", workType: "staff" as "staff" | "freelance", commissionRate: 0 };
+  const [form, setForm] = useState(blank);
   const [uploading, setUploading] = useState(false);
   const [trainerSearch, setTrainerSearch] = useState("");
+  // เทรนเนอร์ 5.2: filter by status and sort by the columns name, years of experience and selling price.
+  const [show, setShow] = useState<"working" | "active" | "suspended" | "left" | "all">("working");
+  const [sortKey, setSortKey] = useState<"order" | "name" | "years" | "price">("order");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [history, setHistory] = useState<{ trainer: AdminTrainer; rows: { id: number; action: string; staffName: string | null; metadataText: string | null; createdAt: string }[] | null } | null>(null);
   const [page, setPage] = useState(1);
-  const perPage = 6;
+  const perPage = 8;
+  const employmentOf = (row: AdminTrainer) => row.employment || (row.active ? "active" : "left");
+  const yearsOf = (row: AdminTrainer) => Number(/\d+(?:\.\d+)?/.exec(row.experience || "")?.[0] || 0);
   const filteredRows = useMemo(() => {
     const needle = trainerSearch.trim().toLowerCase();
-    if (!needle) return rows;
-    return rows.filter((row) => `${row.name} ${row.nickname} ${row.role} ${row.slug} ${row.experience} ${row.zodiac || ""} ${row.birthYear || ""} ${row.bloodType || ""} ${row.bio || ""} ${trainerSpecialties(row).join(" ")} ${trainerCertifications(row).join(" ")}`.toLowerCase().includes(needle));
-  }, [rows, trainerSearch]);
+    const shown = rows.filter((row) => {
+      const status = employmentOf(row);
+      const statusMatch = show === "all" || (show === "working" ? status !== "left" : status === show);
+      return statusMatch && (!needle || `${row.name} ${row.nickname} ${row.role} ${row.slug} ${row.experience} ${row.zodiac || ""} ${row.birthYear || ""} ${row.bloodType || ""} ${row.bio || ""} ${trainerSpecialties(row).join(" ")} ${trainerCertifications(row).join(" ")}`.toLowerCase().includes(needle));
+    });
+    const direction = sortDir === "asc" ? 1 : -1;
+    const compare = (a: AdminTrainer, b: AdminTrainer) => {
+      if (sortKey === "name") return a.name.localeCompare(b.name, "th") * direction;
+      if (sortKey === "years") return (yearsOf(a) - yearsOf(b)) * direction || a.name.localeCompare(b.name, "th");
+      if (sortKey === "price") return (Number(a.startPrice || 0) - Number(b.startPrice || 0)) * direction || a.name.localeCompare(b.name, "th");
+      return (Number(a.sortOrder || 0) - Number(b.sortOrder || 0)) * direction || a.id - b.id;
+    };
+    return [...shown].sort(compare);
+  }, [rows, trainerSearch, show, sortKey, sortDir]);
   const totalPages = Math.max(Math.ceil(filteredRows.length / perPage), 1);
   const currentPage = Math.min(page, totalPages);
   const pagedRows = filteredRows.slice((currentPage - 1) * perPage, currentPage * perPage);
 
   const reset = () => {
     setEditingId(null);
-    setForm({ slug: "", name: "", nickname: "", role: "", avatar: "🏋️", imageUrl: "", experience: "", zodiac: "", birthYear: 2537, bloodType: "O", contactPhone: "02-123-4567", bio: "", specialtiesText: "", packagesText: "รายวัน | 1 ครั้ง · 1 ชม. | 1200\nรายสัปดาห์ | 5 ครั้ง/สัปดาห์ | 5400\nรายเดือน | 20 ครั้ง/เดือน | 20000", weeklyScheduleText: "จันทร์ | 13 | 08:00 | available\nจันทร์ | 13 | 18:00 | available\nพุธ | 15 | 19:30 | full", socialLine: "", certificationsText: "", startPrice: 0, sortOrder: 0, active: true });
+    setForm(blank);
   };
 
   const openCreate = () => {
@@ -2209,26 +2361,31 @@ function TrainerManager({
       startPrice: Number(row.startPrice || 0),
       sortOrder: Number(row.sortOrder || 0),
       active: Boolean(row.active),
+      employment: employmentOf(row),
+      employmentNote: row.employmentNote || "",
+      workType: row.workType || "staff",
+      commissionRate: Number(row.commissionRate || 0),
     });
     setFormError("");
     setModalOpen(true);
   };
 
+  const payloadOf = (value: typeof form, id?: number) => JSON.stringify({
+    ...value,
+    birthYear: value.birthYear || null,
+    specialties: value.specialtiesText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+    packages: parseTrainerPackages(value.packagesText),
+    weeklySchedule: parseTrainerSchedule(value.weeklyScheduleText),
+    certifications: value.certificationsText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+    commissionRate: value.workType === "freelance" && value.commissionRate ? value.commissionRate : null,
+    id,
+  });
+
   const submit = async () => {
     setFormError("");
-    const method = editingId ? "PUT" : "POST";
-    const sent = await adminSend<{ trainers: AdminTrainer[] }>(adminKey, "/api/admin/trainers", {
-      method,
-      body: JSON.stringify({
-        ...form,
-        birthYear: form.birthYear || null,
-        specialties: form.specialtiesText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-        packages: parseTrainerPackages(form.packagesText),
-        weeklySchedule: parseTrainerSchedule(form.weeklyScheduleText),
-        certifications: form.certificationsText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-        id: editingId || undefined,
-      }),
-    }, t, t.saveFailed);
+    const details: [string, string][] = [[t.cols.trainer, `${form.name} (${form.nickname})`], [t.role, form.role], [t.cols.startPrice, `${money(form.startPrice, lang)} ฿`], [t.employment, t.employments[form.employment]], [t.workType, `${t.workTypes[form.workType]}${form.workType === "freelance" && form.commissionRate ? ` · ${form.commissionRate}%` : ""}`]];
+    if (!(await confirm({ title: editingId ? t.confirmSaveTrainerTitle : t.confirmAddTrainerTitle, details, confirmLabel: editingId ? t.save : t.add }))) return;
+    const sent = await adminSend<{ trainers: AdminTrainer[] }>(adminKey, "/api/admin/trainers", { method: editingId ? "PUT" : "POST", body: payloadOf(form, editingId || undefined) }, t, t.saveFailed);
     if (!sent.ok) return setFormError(sent.message);
     setRows(sent.data.trainers);
     notify("success", editingId ? t.trainerUpdated : t.trainerCreated);
@@ -2236,6 +2393,7 @@ function TrainerManager({
     setModalOpen(false);
   };
 
+  // "ลบ" never deletes (เทรนเนอร์ 5.1): the trainer moves to history and can return with every detail.
   const remove = async (row: AdminTrainer) => {
     if (!(await confirm({ title: t.confirmOffTrainerTitle, message: t.confirmOffTrainerMessage, details: [[t.cols.trainer, `${row.name} (${row.nickname})`], [t.role, row.role]], confirmLabel: t.offTrainerAction, danger: true }))) return;
     const sent = await adminSend<{ trainers: AdminTrainer[] }>(adminKey, `/api/admin/trainers?id=${row.id}`, { method: "DELETE" }, t, t.deleteFailed);
@@ -2243,6 +2401,21 @@ function TrainerManager({
     setRows(sent.data.trainers);
     notify("success", t.trainerDeleted);
     if (editingId === row.id) reset();
+  };
+
+  const restore = async (row: AdminTrainer) => {
+    if (!(await confirm({ title: t.confirmRestoreTitle, message: t.confirmRestoreMessage, details: [[t.cols.trainer, `${row.name} (${row.nickname})`], [t.role, row.role]], confirmLabel: t.restoreTrainer }))) return;
+    const current = { ...blank, slug: row.slug, name: row.name, nickname: row.nickname, role: row.role, avatar: row.avatar || "🏋️", imageUrl: row.imageUrl || "", experience: row.experience || "", zodiac: row.zodiac || "", birthYear: Number(row.birthYear || 2537), bloodType: row.bloodType || "O", contactPhone: row.contactPhone || "", bio: row.bio || "", specialtiesText: trainerSpecialties(row).join("\n"), packagesText: formatTrainerPackages(row), weeklyScheduleText: formatTrainerSchedule(row), socialLine: row.socialLine || "", certificationsText: trainerCertifications(row).join("\n"), startPrice: Number(row.startPrice || 0), sortOrder: Number(row.sortOrder || 0), active: true, employment: "active" as const, employmentNote: "", workType: row.workType || "staff", commissionRate: Number(row.commissionRate || 0) };
+    const sent = await adminSend<{ trainers: AdminTrainer[] }>(adminKey, "/api/admin/trainers", { method: "PUT", body: payloadOf(current, row.id) }, t, t.saveFailed);
+    if (!sent.ok) return notify("error", sent.message);
+    setRows(sent.data.trainers);
+    notify("success", t.trainerRestored);
+  };
+
+  const openHistory = async (row: AdminTrainer) => {
+    setHistory({ trainer: row, rows: null });
+    const sent = await adminSend<{ history: { id: number; action: string; staffName: string | null; metadataText: string | null; createdAt: string }[] }>(adminKey, `/api/admin/trainers?history=${row.id}`, { method: "GET" }, t, t.saveFailed);
+    setHistory({ trainer: row, rows: sent.ok ? sent.data.history : [] });
   };
 
   const upload = async (file: File | null) => {
@@ -2263,6 +2436,17 @@ function TrainerManager({
     }
   };
 
+  // A second tap on the same column turns the order around; names start A→Z, years and prices high→low.
+  const toggleSort = (key: "name" | "years" | "price") => {
+    if (sortKey === key) setSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+    else { setSortKey(key); setSortDir(key === "name" ? "asc" : "desc"); }
+    setPage(1);
+  };
+  const sortMark = (key: string) => (sortKey === key ? (sortDir === "asc" ? " ↑" : " ↓") : "");
+  const sortButton = (key: "name" | "years" | "price") => (
+    <button type="button" className={sortKey === key ? "on" : ""} aria-pressed={sortKey === key} onClick={() => toggleSort(key)}>{t.sorts[key]}{sortMark(key)}</button>
+  );
+
   return (
     <div className="admin-trainer-layout">
       <Panel title={t.trainerList}>
@@ -2271,15 +2455,35 @@ function TrainerManager({
           <button type="button" onClick={openCreate}>{t.addTrainer}</button>
           <span>{t.rowsShowing} {pagedRows.length} / {filteredRows.length}</span>
         </div>
-        <div className="admin-trainer-cards">
-          {pagedRows.map((row) => (
-            <article key={row.id}>
-              <TrainerPhoto row={row} />
-              <div><b>{row.name}</b><span>{row.nickname} · {row.role}</span><small>{row.experience} · {row.zodiac || "-"} · {row.birthYear || "-"} · {row.bloodType || "-"}</small><small>{trainerSpecialties(row).slice(0, 3).join(" · ") || trainerCertifications(row).slice(0, 2).join(" · ") || "-"}</small></div>
-              <Badge tone={row.active ? "good" : "bad"}>{statusLabel(row.active ? "active" : "off", t)}</Badge>
-              <div className="admin-row-actions"><button type="button" onClick={() => edit(row)}>{t.edit}</button><button className="danger" type="button" onClick={() => remove(row)}>{t.delete}</button></div>
-            </article>
-          ))}
+        <div className="admin-list-toolbar admin-trainer-filters">
+          <label className="admin-inline-field">{t.trainerShow}<select value={show} onChange={(event) => { setShow(event.target.value as typeof show); setPage(1); }}>{(["working", "active", "suspended", "left", "all"] as const).map((key) => <option key={key} value={key}>{t.trainerShows[key]}</option>)}</select></label>
+          <div className="admin-segment" role="group" aria-label={t.sortBy}><span className="admin-segment-label">{t.sortBy}</span>{sortButton("name")}{sortButton("years")}{sortButton("price")}</div>
+        </div>
+        <div className="admin-table-scroll">
+          <table className="admin-trainer-table">
+            <thead><tr><th scope="col">{t.imagePreview}</th><th scope="col" aria-sort={sortKey === "name" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}><button type="button" className="admin-sort" onClick={() => toggleSort("name")}>{t.sorts.name}{sortMark("name")}</button></th><th scope="col" aria-sort={sortKey === "years" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}><button type="button" className="admin-sort" onClick={() => toggleSort("years")}>{t.sorts.years}{sortMark("years")}</button></th><th scope="col" className="num" aria-sort={sortKey === "price" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}><button type="button" className="admin-sort" onClick={() => toggleSort("price")}>{t.sorts.price}{sortMark("price")}</button></th><th scope="col">{t.employment}</th><th scope="col">{t.action}</th></tr></thead>
+            <tbody>
+              {pagedRows.map((row) => {
+                const status = employmentOf(row);
+                return (
+                  <tr key={row.id} className={status === "left" ? "muted" : ""}>
+                    <td><TrainerPhoto row={row} /></td>
+                    <td><b>{row.name}</b><small>{row.nickname} · {row.role}</small><small>{trainerSpecialties(row).slice(0, 3).join(" · ") || trainerCertifications(row).slice(0, 2).join(" · ") || "-"}</small></td>
+                    <td>{yearsOf(row) ? `${yearsOf(row)} ${t.yearsUnit}` : row.experience || "-"}</td>
+                    <td className="num">{money(row.startPrice, lang)} ฿{row.workType === "freelance" ? <small>{t.workTypes.freelance}{row.commissionRate ? ` · ${row.commissionRate}%` : ""}</small> : null}</td>
+                    <td><Badge tone={status === "active" ? (row.active ? "good" : "neutral") : status === "suspended" ? "warn" : "bad"}>{t.employments[status]}</Badge>{row.employmentNote ? <small>{row.employmentNote}</small> : null}</td>
+                    <td>
+                      <div className="admin-row-actions">
+                        <button type="button" onClick={() => edit(row)}>{t.edit}</button>
+                        <button type="button" className="ghost" onClick={() => void openHistory(row)}>{t.trainerHistory}</button>
+                        {status === "left" ? <button type="button" onClick={() => void restore(row)}>{t.restoreTrainer}</button> : <button className="danger" type="button" onClick={() => void remove(row)}>{t.delete}</button>}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
         <div className="admin-pagination">
           <button disabled={currentPage <= 1} type="button" onClick={() => setPage((value) => Math.max(value - 1, 1))}>{t.previousPage}</button>
@@ -2287,6 +2491,16 @@ function TrainerManager({
           <button disabled={currentPage >= totalPages} type="button" onClick={() => setPage((value) => Math.min(value + 1, totalPages))}>{t.nextPage}</button>
         </div>
       </Panel>
+      {history ? (
+        <AdminDialog onClose={() => setHistory(null)}>
+          <section className="admin-modal">
+            <header><div><small>{t.trainers}</small><h2>{t.trainerHistory} · {history.trainer.name}</h2><span>{t.employments[employmentOf(history.trainer)]}{history.trainer.employmentChangedAt ? ` · ${formatDate(history.trainer.employmentChangedAt, lang)}` : ""}</span></div><button type="button" aria-label={t.cancel} onClick={() => setHistory(null)}>×</button></header>
+            {history.rows === null ? <p className="admin-state" role="status">…</p> : history.rows.length ? (
+              <ul className="admin-history-list">{history.rows.map((entry) => <li key={entry.id}><b>{auditActionLabel(entry.action, lang)}</b><span>{entry.staffName || "System"} · {formatDate(entry.createdAt, lang)}</span><small>{compactJson(entry.metadataText)}</small></li>)}</ul>
+            ) : <p className="admin-state">{t.noHistory}</p>}
+          </section>
+        </AdminDialog>
+      ) : null}
       {modalOpen ? (
         <AdminDialog onClose={() => { reset(); setModalOpen(false); }}>
           <section className="admin-modal">
@@ -2298,7 +2512,7 @@ function TrainerManager({
               <label>{t.nickname}<input value={form.nickname} onChange={(event) => setForm({ ...form, nickname: event.target.value })} /></label>
               <label>{t.role}<input value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} /></label>
               <label>{t.avatar}<input value={form.avatar} onChange={(event) => setForm({ ...form, avatar: event.target.value })} /></label>
-              <label>{t.experience}<input value={form.experience} onChange={(event) => setForm({ ...form, experience: event.target.value })} /></label>
+              <label>{t.experience}<input value={form.experience} placeholder="6 ปี" onChange={(event) => setForm({ ...form, experience: event.target.value })} /></label>
               <label>{t.zodiac}<input value={form.zodiac} onChange={(event) => setForm({ ...form, zodiac: event.target.value })} /></label>
               <label>{t.birthYear}<input type="number" value={form.birthYear} onChange={(event) => setForm({ ...form, birthYear: Number(event.target.value) })} /></label>
               <label>{t.bloodType}<input value={form.bloodType} onChange={(event) => setForm({ ...form, bloodType: event.target.value })} /></label>
@@ -2306,7 +2520,11 @@ function TrainerManager({
               <label>{t.socialLine}<input value={form.socialLine} onChange={(event) => setForm({ ...form, socialLine: event.target.value })} /></label>
               <label>{t.cols.startPrice}<input type="number" value={form.startPrice} onChange={(event) => setForm({ ...form, startPrice: Number(event.target.value) })} /></label>
               <label>{t.sortOrder}<input type="number" value={form.sortOrder} onChange={(event) => setForm({ ...form, sortOrder: Number(event.target.value) })} /></label>
-              <label>{t.status}<select value={form.active ? "active" : "off"} onChange={(event) => setForm({ ...form, active: event.target.value === "active" })}><option value="active">{t.active}</option><option value="off">{t.inactive}</option></select></label>
+              <label>{t.employment}<select value={form.employment} onChange={(event) => setForm({ ...form, employment: event.target.value as typeof form.employment, active: event.target.value === "active" ? form.active : false })}>{(["active", "suspended", "left"] as const).map((key) => <option key={key} value={key}>{t.employments[key]}</option>)}</select></label>
+              <label>{t.status}<select value={form.active ? "active" : "off"} disabled={form.employment !== "active"} onChange={(event) => setForm({ ...form, active: event.target.value === "active" })}><option value="active">{t.active}</option><option value="off">{t.inactive}</option></select></label>
+              {form.employment !== "active" ? <label className="wide">{t.employmentNote}<input value={form.employmentNote} maxLength={255} onChange={(event) => setForm({ ...form, employmentNote: event.target.value })} /></label> : null}
+              <label>{t.workType}<select value={form.workType} onChange={(event) => setForm({ ...form, workType: event.target.value as typeof form.workType })}><option value="staff">{t.workTypes.staff}</option><option value="freelance">{t.workTypes.freelance}</option></select></label>
+              {form.workType === "freelance" ? <label>{t.commissionRate}<input type="number" min={0} max={100} step={0.5} value={form.commissionRate} onChange={(event) => setForm({ ...form, commissionRate: Number(event.target.value) })} /></label> : null}
               <label className="wide">{t.uploadImage}<input accept="image/png,image/jpeg,image/webp" type="file" onChange={(event) => upload(event.target.files?.[0] || null)} /></label>
               <label className="wide">{t.bio}<textarea maxLength={1200} value={form.bio} onChange={(event) => setForm({ ...form, bio: event.target.value })} /></label>
               <label className="wide">{t.specialties}<textarea placeholder={t.specialtiesHint} value={form.specialtiesText} onChange={(event) => setForm({ ...form, specialtiesText: event.target.value })} /></label>
@@ -2362,7 +2580,15 @@ function StaffManager({
     phone: "",
     status: "active" as AdminStaff["status"],
     roleId: roles[0]?.id || 0,
+    paymentScope: [] as string[],
+    staffType: "staff",
+    commissionRate: 0,
   });
+  const [logins, setLogins] = useState<{ staff: AdminStaff; rows: { id: number; action: string; metadataText: string | null; createdAt: string }[] | null } | null>(null);
+  const scopeOf = (value: AdminStaff["paymentScope"]) => {
+    if (Array.isArray(value)) return value;
+    try { const parsed = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed.map(String) : []; } catch { return []; }
+  };
   const filteredRows = useMemo(() => {
     const needle = staffSearch.trim().toLowerCase();
     if (!needle) return rows;
@@ -2375,7 +2601,7 @@ function StaffManager({
 
   const reset = () => {
     setEditingId(null);
-    setForm({ username: "", password: "", displayName: "", email: "", phone: "", status: "active", roleId: roles[0]?.id || 0 });
+    setForm({ username: "", password: "", displayName: "", email: "", phone: "", status: "active", roleId: roles[0]?.id || 0, paymentScope: [], staffType: "staff", commissionRate: 0 });
   };
 
   const openCreate = () => {
@@ -2389,8 +2615,10 @@ function StaffManager({
     const previous = editingId ? rows.find((row) => row.id === editingId) : undefined;
     // A suspended account can no longer sign in: ask before saving that.
     if (form.status === "suspended" && previous?.status !== "suspended" && !(await confirm({ title: t.confirmSuspendStaffTitle, message: t.confirmSuspendStaffMessage, details: [[t.displayName, form.displayName || form.username], [t.username, form.username]], confirmLabel: t.suspendStaffAction, danger: true }))) return;
+    const roleName = roles.find((role) => role.id === form.roleId);
+    if (!(await confirm({ title: editingId ? t.confirmSaveStaffTitle : t.confirmAddStaffTitle, details: [[t.displayName, form.displayName], [t.username, form.username], [t.role, roleName ? (lang === "th" ? roleName.nameTh : roleName.nameEn) : "-"], [t.staffType, staffTypeLabels[lang][form.staffType as keyof typeof staffTypeLabels.th] || form.staffType], [t.paymentScope, form.paymentScope.length ? form.paymentScope.map((area) => paymentAreaLabels[lang][area as keyof typeof paymentAreaLabels.th] || area).join(", ") : t.scopeAll]], confirmLabel: editingId ? t.save : t.add }))) return;
     const method = editingId ? "PUT" : "POST";
-    const payload = { ...form, id: editingId || undefined };
+    const payload = { ...form, commissionRate: form.commissionRate || null, id: editingId || undefined };
     const sent = await adminSend<{ staff: AdminStaff[] }>(adminKey, "/api/admin/staff", { method, body: JSON.stringify(payload) }, t, t.saveFailed);
     if (!sent.ok) return setFormError(sent.message);
     setRows(sent.data.staff);
@@ -2409,9 +2637,18 @@ function StaffManager({
       phone: row.phone || "",
       status: row.status,
       roleId: row.roleId,
+      paymentScope: scopeOf(row.paymentScope),
+      staffType: row.staffType || "staff",
+      commissionRate: Number(row.commissionRate || 0),
     });
     setFormError("");
     setModalOpen(true);
+  };
+
+  const openLogins = async (row: AdminStaff) => {
+    setLogins({ staff: row, rows: null });
+    const sent = await adminSend<{ logins: { id: number; action: string; metadataText: string | null; createdAt: string }[] }>(adminKey, `/api/admin/staff?logins=${row.id}`, { method: "GET" }, t, t.saveFailed);
+    setLogins({ staff: row, rows: sent.ok ? sent.data.logins : [] });
   };
 
   const remove = async (row: AdminStaff) => {
@@ -2438,7 +2675,8 @@ function StaffManager({
               <div className="admin-staff-detail">
                 <b>{row.displayName}</b>
                 <span>{row.username} · {lang === "th" ? row.roleNameTh : row.roleNameEn}</span>
-                <small>{row.phone || row.email || "-"}</small>
+                <small>{row.phone || row.email || "-"} · {t.lastLogin}: {row.lastLoginAt ? formatDate(row.lastLoginAt, lang) : t.never}{row.staffType && row.staffType !== "staff" ? ` · ${staffTypeLabels[lang][row.staffType as keyof typeof staffTypeLabels.th] || row.staffType}` : ""}</small>
+                {scopeOf(row.paymentScope).length ? <small>{t.paymentScope}: {scopeOf(row.paymentScope).map((area) => paymentAreaLabels[lang][area as keyof typeof paymentAreaLabels.th] || area).join(", ")}</small> : null}
                 <div className="admin-staff-permissions" aria-label={t.staffPermissions}>
                   {row.permissionCodes.length ? row.permissionCodes.map((code) => {
                     const permission = permissionMap.get(code);
@@ -2447,10 +2685,20 @@ function StaffManager({
                 </div>
               </div>
               <Badge tone={row.status === "active" ? "good" : "warn"}>{statusLabel(row.status, t)}</Badge>
-              <div className="admin-row-actions"><button type="button" onClick={() => edit(row)}>{t.edit}</button><button type="button" className="danger" onClick={() => remove(row)}>{t.delete}</button></div>
+              <div className="admin-row-actions"><button type="button" onClick={() => edit(row)}>{t.edit}</button><button type="button" className="ghost" onClick={() => void openLogins(row)}>{t.loginHistory}</button><button type="button" className="danger" onClick={() => remove(row)}>{t.delete}</button></div>
             </article>
           ))}
         </div>
+        {logins ? (
+          <AdminDialog onClose={() => setLogins(null)}>
+            <section className="admin-modal">
+              <header><div><small>{t.staff}</small><h2>{t.loginHistory} · {logins.staff.displayName}</h2></div><button type="button" aria-label={t.cancel} onClick={() => setLogins(null)}>×</button></header>
+              {logins.rows === null ? <p className="admin-state" role="status">…</p> : logins.rows.length ? (
+                <ul className="admin-history-list">{logins.rows.map((entry) => { let info: { ip?: string; agent?: string } = {}; try { info = JSON.parse(entry.metadataText || "{}"); } catch { info = {}; } return <li key={entry.id}><b><Badge tone={entry.action === "admin.login" ? "good" : "bad"}>{entry.action === "admin.login" ? t.loginOk : t.loginFailed}</Badge> {formatDate(entry.createdAt, lang)}</b><small>{info.ip || "-"} · {info.agent || "-"}</small></li>; })}</ul>
+              ) : <p className="admin-state">{t.never}</p>}
+            </section>
+          </AdminDialog>
+        ) : null}
         <div className="admin-pagination">
           <button disabled={currentPage <= 1} type="button" onClick={() => setPage((value) => Math.max(value - 1, 1))}>{t.previousPage}</button>
           <span>{t.pageLabel} {currentPage} / {totalPages}</span>
@@ -2469,6 +2717,12 @@ function StaffManager({
               <label>{t.phone}<input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
               <label>{t.role}<select value={form.roleId} onChange={(event) => setForm({ ...form, roleId: Number(event.target.value) })}>{roles.map((role) => <option key={role.id} value={role.id}>{lang === "th" ? role.nameTh : role.nameEn}</option>)}</select></label>
               <label>{t.status}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as AdminStaff["status"] })}><option value="active">{statusLabel("active", t)}</option><option value="suspended">{statusLabel("suspended", t)}</option></select></label>
+              <label>{t.staffType}<select value={form.staffType} onChange={(event) => setForm({ ...form, staffType: event.target.value })}>{(["staff", "sales", "freelance", "court", "parttime", "trainer"] as const).map((key) => <option key={key} value={key}>{staffTypeLabels[lang][key]}</option>)}</select></label>
+              {["sales", "freelance"].includes(form.staffType) ? <label>{t.commissionRate}<input type="number" min={0} max={100} step={0.5} value={form.commissionRate} onChange={(event) => setForm({ ...form, commissionRate: Number(event.target.value) })} /></label> : null}
+              <fieldset className="wide admin-scope-picker"><legend>{t.paymentScope}</legend>
+                {(["courts", "classes", "gym", "trainer", "wallet", "shop"] as const).map((area) => <label key={area}><input type="checkbox" checked={form.paymentScope.includes(area)} onChange={(event) => setForm({ ...form, paymentScope: event.target.checked ? [...form.paymentScope, area] : form.paymentScope.filter((item) => item !== area) })} /> {paymentAreaLabels[lang][area]}</label>)}
+                <small>{t.paymentScopeHint}</small>
+              </fieldset>
               {formError ? <AdminNotice tone="error">{formError}</AdminNotice> : null}
               <div className="admin-form-actions"><button type="button" onClick={submit}>{editingId ? t.save : t.add}</button><button type="button" className="ghost" onClick={() => { reset(); setModalOpen(false); }}>{t.cancel}</button></div>
             </div>
@@ -2590,7 +2844,7 @@ function adminFetch(adminKey: string, input: string, init: RequestInit) {
   });
 }
 
-function Reports({ adminKey, data, lang, onPaymentsChange, section, t }: { adminKey: string; data: AdminConsoleData; lang: Lang; onPaymentsChange: (rows: AdminPayment[]) => void; section: ReportSection; t: typeof copy[Lang] }) {
+function Reports({ adminKey, data, lang, onPaymentsChange, onOpenSection, section, t }: { adminKey: string; data: AdminConsoleData; lang: Lang; onPaymentsChange: (rows: AdminPayment[]) => void; onOpenSection: (section: ReportSection) => void; section: ReportSection; t: typeof copy[Lang] }) {
   // Every card states its period: month to date (from the 1st to today), now, or all time.
   const f = data.reportFigures;
   const month = periodLabel("month", f?.period, lang);
@@ -2611,6 +2865,7 @@ function Reports({ adminKey, data, lang, onPaymentsChange, section, t }: { admin
     ],
     finance: [[t.salesExTopup, show(f?.finance?.salesMonth, baht), month], [t.paidPayments, show(f?.finance?.paymentsMonth), month], [t.avgBookingValue, show(f?.finance?.avgBookingValueMonth, baht), month]],
     cashup: [],
+    sales: [],
     bookings: [[t.bookingsMade, show(f?.bookings?.month), month], [t.paidBookingRate, show(f?.bookings?.paidRate, percent), month], [t.pendingBookings, show(f?.bookings?.pendingNow), now], [t.cancelledBookings, show(f?.bookings?.cancelledMonth), month]],
     members: [[t.allMembers, show(f?.members?.total), all], [t.activeMembers, show(f?.members?.active), now], [t.newMembers, show(f?.members?.newMonth), month], [t.memberVisits, show(f?.members?.checkinsMonth), month]],
     coupons: [[t.total, show(f?.coupons?.total), all], [t.activeCoupons, show(f?.coupons?.active), now], [t.couponsSold, show(f?.coupons?.soldMonth), month]],
@@ -2620,8 +2875,10 @@ function Reports({ adminKey, data, lang, onPaymentsChange, section, t }: { admin
     audit: [[t.auditEvents, show(f?.audit?.eventsMonth), month], [t.highRiskActions, show(f?.audit?.sensitiveMonth), month], [t.staff, String(data.staff.length), all]],
   };
 
-  // The cash-up loads its own day from the server; it has no summary cards.
+  // The cash-up loads its own day from the server; it has no summary cards. The sales report (รายงาน 8)
+  // loads its own period too.
   if (section === "cashup") return <div className="admin-report-content"><AdminCashup lang={lang} /></div>;
+  if (section === "sales") return <AdminSalesReport lang={lang} />;
   return (
     <div className="admin-report-content">
       <Panel title={reportTabs.find(([id]) => id === section)?.[1] || t.reports}>
@@ -2630,6 +2887,7 @@ function Reports({ adminKey, data, lang, onPaymentsChange, section, t }: { admin
         </div>
         <ReportRecommendation lang={lang} section={section} t={t} paidRate={paidRate} />
       </Panel>
+      {section === "overview" ? <AdminSalesReport lang={lang} compact onOpenFull={() => onOpenSection("sales")} /> : null}
       {section === "overview" && (
         <div className="admin-report-grid">
           <Panel title={t.revenueTrend}><BarChart rows={buildRevenueBars(data.payments, lang)} moneyBars /><p className="admin-report-coverage">{coverageLabel(data.payments.length, oldestOf(data.payments.map((row) => row.paidAt || row.createdAt)), lang)}</p></Panel>
@@ -2638,7 +2896,7 @@ function Reports({ adminKey, data, lang, onPaymentsChange, section, t }: { admin
           <Panel title={t.reportExportAll}><div className="admin-report-export-grid"><ExportButton label={t.reportFinance} filename="ppa-report-payments.csv" rows={data.payments} /><ExportButton label={t.reportBookings} filename="ppa-report-bookings.csv" rows={data.bookings} /><ExportButton label={t.reportMembers} filename="ppa-report-members.csv" rows={data.users} /></div></Panel>
         </div>
       )}
-      {section === "finance" && <ReportDataList amountLabel={t.reportFilteredAmount} dateGetter={(row) => row.paidAt || row.createdAt} filename="ppa-payments.csv" lang={lang} renderTable={(rows) => <PaymentTable canManage={canViewSlips(data.currentAdmin)} adminKey={adminKey} onPaymentsChange={onPaymentsChange} rows={rows} lang={lang} t={t} />} rows={data.payments} searchText={(row) => `${row.paymentNo} ${row.displayName} ${row.method} ${row.status}`} statusGetter={(row) => row.status} t={t} title={t.reportDetail} />}
+      {section === "finance" && <ReportDataList amountLabel={t.reportFilteredAmount} dateGetter={(row) => row.paidAt || row.createdAt} filename="ppa-payments.csv" lang={lang} renderTable={(rows) => <PaymentTable canManage={canViewSlips(data.currentAdmin)} adminKey={adminKey} onPaymentsChange={onPaymentsChange} rows={rows} lang={lang} t={t} showChannel />} rows={data.payments} searchText={(row) => `${row.paymentNo} ${row.displayName} ${row.method} ${row.status} ${row.channel ? t.channels[row.channel] || row.channel : ""} ${row.soldByName || ""}`} statusGetter={(row) => row.status} t={t} title={t.reportDetail} />}
       {section === "bookings" && <ReportDataList amountLabel={t.reportFilteredAmount} dateGetter={(row) => row.startsAt} filename="ppa-bookings.csv" lang={lang} renderTable={(rows) => <BookingTable rows={rows} lang={lang} t={t} />} rows={data.bookings} searchText={(row) => `${row.bookingNo} ${row.title} ${row.displayName} ${row.status}`} statusGetter={(row) => row.status} t={t} title={t.reportDetail} />}
       {section === "members" && <ReportDataList dateGetter={(row) => row.createdAt} filename="ppa-members.csv" lang={lang} renderTable={(rows) => <MemberTable rows={rows} lang={lang} t={t} />} rows={data.users} searchText={(row) => `${row.displayName} ${row.memberCode} ${row.phone || ""} ${row.email || ""} ${row.status}`} statusGetter={(row) => row.status} t={t} title={t.reportDetail} />}
       {section === "coupons" && <ReportDataList filename="ppa-coupons.csv" lang={lang} renderTable={(rows) => <CouponTable rows={rows} lang={lang} t={t} />} rows={data.coupons} searchText={(row) => `${row.name} ${row.code} ${row.category}`} statusGetter={(row) => row.active ? "active" : "off"} t={t} title={t.reportDetail} />}
@@ -2915,6 +3173,21 @@ function auditActionLabel(action: string, lang: Lang) {
     "trainer.create": { th: "เพิ่มเทรนเนอร์", en: "Create trainer" },
     "trainer.update": { th: "แก้ไขเทรนเนอร์", en: "Update trainer" },
     "trainer.delete": { th: "ลบเทรนเนอร์", en: "Delete trainer" },
+    "trainer.leave": { th: "เทรนเนอร์ออก (เก็บประวัติ)", en: "Trainer left (kept as history)" },
+    "trainer.suspend": { th: "พักงานเทรนเนอร์", en: "Trainer suspended" },
+    "trainer.return": { th: "เทรนเนอร์กลับมาทำงาน", en: "Trainer returned" },
+    "admin.login": { th: "เข้าสู่ระบบ", en: "Signed in" },
+    "admin.login_failed": { th: "รหัสผ่านไม่ถูกต้อง", en: "Wrong password" },
+    "approval.request": { th: "ขออนุมัติราคา", en: "Price approval requested" },
+    "approval.approve": { th: "อนุมัติราคา", en: "Price approved" },
+    "approval.reject": { th: "ไม่อนุมัติราคา", en: "Price rejected" },
+    "price.update": { th: "แก้ราคา", en: "Price changed" },
+    "sport.rates": { th: "แก้ราคากีฬา/เวลาเปิดจอง", en: "Sport rates and hours" },
+    "contract.create": { th: "ทำสัญญา", en: "Agreement filled in" },
+    "membership.pause": { th: "พักสมาชิก (Freeze)", en: "Membership paused" },
+    "staff_discount.add": { th: "เพิ่มสิทธิ์ส่วนลดพนักงาน", en: "Staff discount added" },
+    "staff_discount.update": { th: "แก้สิทธิ์ส่วนลดพนักงาน", en: "Staff discount changed" },
+    "settings.icons": { th: "เปิด/ปิดไอคอน", en: "Icons switched" },
     "coupon.create": { th: "เพิ่มคูปอง", en: "Create coupon" },
     "coupon.update": { th: "แก้ไขคูปอง", en: "Update coupon" },
     "coupon.delete": { th: "ปิดคูปอง", en: "Disable coupon" },

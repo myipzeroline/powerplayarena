@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AdminDialog } from "@/components/admin-dialog";
 import { useAdminFeedback } from "@/components/admin-feedback";
 import { AdminNotice } from "@/components/admin-notice";
+import { AdminStaffDiscounts } from "@/components/admin-staff-discounts";
 
 // Back office · Promotion (แก้ 12): the weekly deals members take in the app (10% off packages, a free
 // weekly coupon after 3 check-in days, free trainer hours with a first PT purchase) with this and last
@@ -33,6 +34,8 @@ const copy = {
     import: "นำเข้ารายชื่อ", importHint: "วางทีละบรรทัด: รหัสสมาชิก,ชื่อ,เบอร์มือถือ,วันหมดอายุ(YYYY-MM-DD ไม่บังคับ) รหัสที่มีอยู่แล้วจะถูกอัปเดต", importDone: "นำเข้าแล้ว {saved} รายการ", skipped: "ข้ามบรรทัดที่ไม่ถูกต้อง",
     total: "ทั้งหมด {total} · ใช้งานได้ {active}", noMembers: "ยังไม่มีรายชื่อสมาชิก PPA", noPermission: "ต้องมีสิทธิ์จัดการสมาชิกจึงจะดูและแก้รายชื่อนี้ได้",
     save: "บันทึก", cancel: "ยกเลิก", close: "ปิด", saved: "บันทึกแล้ว", failed: "บันทึกไม่สำเร็จ", loadFailed: "โหลดข้อมูลไม่สำเร็จ", retry: "ลองใหม่", active2: "ใช้งาน", inactive: "ปิด",
+    confirmDeal: "บันทึกดีลนี้?", confirmDealOn: "เปิดดีลนี้ให้สมาชิกเห็น?", confirmDealOff: "ปิดดีลนี้?", confirmDealOffMessage: "สมาชิกจะไม่เห็นและกดรับดีลนี้ไม่ได้ สิทธิ์ที่รับไปแล้วยังใช้ได้",
+    confirmMemberAdd: "เพิ่มสมาชิก PPA?", confirmMemberEdit: "บันทึกการแก้ไขสมาชิก PPA?", confirmImport: "นำเข้ารายชื่อ?", confirmImportMessage: "รหัสที่มีอยู่แล้วจะถูกอัปเดตตามรายการนี้", lines: "จำนวนบรรทัด",
   },
   en: {
     title: "Promotion (Hot Deals)", intro: "Weekly deals members take in the app, and Member-price packages bought after the PPA member number + OTP.",
@@ -47,6 +50,8 @@ const copy = {
     import: "Import list", importHint: "One per line: member number,name,mobile,expiry (YYYY-MM-DD, optional). Existing numbers are updated.", importDone: "Imported {saved}", skipped: "Skipped lines",
     total: "{total} in total · {active} active", noMembers: "No PPA members yet", noPermission: "Managing members permission is needed to see and edit this list",
     save: "Save", cancel: "Cancel", close: "Close", saved: "Saved", failed: "Could not save", loadFailed: "Could not load", retry: "Try again", active2: "Active", inactive: "Off",
+    confirmDeal: "Save this deal?", confirmDealOn: "Show this deal to members?", confirmDealOff: "Turn this deal off?", confirmDealOffMessage: "Members will not see or take it; rights already taken stay valid.",
+    confirmMemberAdd: "Add this PPA member?", confirmMemberEdit: "Save changes to this PPA member?", confirmImport: "Import this list?", confirmImportMessage: "Numbers already listed are updated from it.", lines: "Lines",
   },
 };
 
@@ -74,7 +79,7 @@ async function send<T>(url: string, init: RequestInit): Promise<{ ok: true; data
 
 export function AdminPromotions({ lang }: { lang: Lang }) {
   const t = copy[lang];
-  const { notify } = useAdminFeedback();
+  const { notify, confirm } = useAdminFeedback();
   const [data, setData] = useState<PromotionData | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -89,8 +94,10 @@ export function AdminPromotions({ lang }: { lang: Lang }) {
     return () => { alive = false; };
   }, [revision]);
 
-  const save = async (form: DealForm) => {
+  const save = async (form: DealForm, toggled = false) => {
     setDealError("");
+    const title = toggled ? (form.active ? t.confirmDealOn : t.confirmDealOff) : t.confirmDeal;
+    if (!(await confirm({ title, message: toggled && !form.active ? t.confirmDealOffMessage : undefined, details: [[t.titleField, form.title], [t.active, form.active ? t.on : t.off]], confirmLabel: toggled ? (form.active ? t.turnOn : t.turnOff) : t.save, danger: toggled && !form.active }))) return false;
     const sent = await send<PromotionData>("/api/admin/promotions", { method: "PUT", body: JSON.stringify({ id: form.id, title: form.title, subtitle: form.subtitle, icon: form.icon, actionLabel: form.actionLabel, price: form.price, active: form.active, metadata: form.meta }) });
     if (!sent.ok) {
       setDealError(sent.message || t.failed);
@@ -114,7 +121,7 @@ export function AdminPromotions({ lang }: { lang: Lang }) {
         {error ? <AdminNotice tone="error" lang={lang}>{t.loadFailed} · {error} <button type="button" onClick={() => setRevision((value) => value + 1)}>{t.retry}</button></AdminNotice> : null}
         <h3 className="admin-subhead">{t.deals}{data ? ` · ${t.week} ${data.week.lastDay}` : ""}</h3>
         <div className="admin-booking-cards">
-          {(data?.deals || []).map((row) => {
+          {(data?.deals || []).filter((row) => record(row.metadata).kind !== "staff_discount").map((row) => {
             const meta = record(row.metadata);
             const detail = meta.kind === "discount" ? `${meta.percent}% · ${Array.isArray(meta.scope) ? meta.scope.join(", ") : ""}` : meta.kind === "weekly_coupon" ? `${meta.couponCode} · ${meta.checkinDays}/7 · ${meta.validityDays}d` : `${meta.hours} h · ${Number(meta.value || 0).toLocaleString()} ฿`;
             return (
@@ -127,7 +134,7 @@ export function AdminPromotions({ lang }: { lang: Lang }) {
                 <span className={`admin-badge ${row.active ? "good" : "neutral"}`}>{row.active ? t.on : t.off}</span>
                 <div className="admin-row-actions">
                   <button type="button" onClick={() => { setDealError(""); setDeal(formOf(row)); }}>{t.edit}</button>
-                  <button type="button" className={row.active ? "danger" : ""} onClick={() => void save({ ...formOf(row), active: !row.active })}>{row.active ? t.turnOff : t.turnOn}</button>
+                  <button type="button" className={row.active ? "danger" : ""} onClick={() => void save({ ...formOf(row), active: !row.active }, true)}>{row.active ? t.turnOff : t.turnOn}</button>
                 </div>
               </article>
             );
@@ -151,6 +158,7 @@ export function AdminPromotions({ lang }: { lang: Lang }) {
           })}
         </div>
       </section>
+      <AdminStaffDiscounts lang={lang} />
       <PpaMembers lang={lang} />
       {deal ? (
         <AdminDialog onClose={() => setDeal(null)}>
@@ -166,7 +174,7 @@ export function AdminPromotions({ lang }: { lang: Lang }) {
                   <label>{t.percent}<input type="number" min={1} max={90} value={Number(deal.meta.percent || 0)} onChange={(event) => setMeta("percent", Number(event.target.value))} /></label>
                   <fieldset className="wide admin-weekdays"><legend>{t.scope}</legend>{scopes.map((scope) => {
                     const chosen = Array.isArray(deal.meta.scope) ? deal.meta.scope.map(String) : [];
-                    return <label key={scope}><input type="checkbox" checked={chosen.includes(scope)} onChange={(event) => setMeta("scope", event.target.checked ? [...chosen, scope] : chosen.filter((value) => value !== scope))} /> {scope}</label>;
+                    return <label key={scope}><input type="checkbox" checked={chosen.includes(scope)} onChange={(event) => setMeta("scope", event.target.checked ? [...chosen, scope] : chosen.filter((value) => value !== scope))} /> {scope === "hyrox" ? "crossfit" : scope}</label>;
                   })}</fieldset>
                 </>
               ) : null}
@@ -204,7 +212,7 @@ export function AdminPromotions({ lang }: { lang: Lang }) {
 
 function PpaMembers({ lang }: { lang: Lang }) {
   const t = copy[lang];
-  const { notify } = useAdminFeedback();
+  const { notify, confirm } = useAdminFeedback();
   const [query, setQuery] = useState("");
   const [data, setData] = useState<MembersData | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
@@ -226,6 +234,7 @@ function PpaMembers({ lang }: { lang: Lang }) {
   const submit = async () => {
     if (!form) return;
     setFormError("");
+    if (!(await confirm({ title: form.id ? t.confirmMemberEdit : t.confirmMemberAdd, details: [[t.memberNo, form.memberNo], [t.fullName, form.fullName], [t.phone, form.phone], [t.status, form.status === "active" ? t.active2 : t.inactive]], confirmLabel: form.id ? t.save : t.add }))) return;
     const sent = await send<MembersData>("/api/admin/ppa-members", { method: form.id ? "PUT" : "POST", body: JSON.stringify(form) });
     if (!sent.ok) return setFormError(sent.message || t.failed);
     setData(sent.data);
@@ -234,6 +243,7 @@ function PpaMembers({ lang }: { lang: Lang }) {
   };
   const runImport = async () => {
     if (importing === null) return;
+    if (!(await confirm({ title: t.confirmImport, message: t.confirmImportMessage, details: [[t.lines, String(importing.split("\n").filter((line) => line.trim()).length)]], confirmLabel: t.import }))) return;
     const sent = await send<{ saved: number; skipped: string[] }>("/api/admin/ppa-members", { method: "POST", body: JSON.stringify({ action: "import", lines: importing }) });
     if (!sent.ok) return notify("error", sent.message || t.failed);
     notify(sent.data.skipped.length ? "warning" : "success", `${fill(t.importDone, { saved: sent.data.saved })}${sent.data.skipped.length ? ` · ${t.skipped}: ${sent.data.skipped.slice(0, 5).join(", ")}` : ""}`);

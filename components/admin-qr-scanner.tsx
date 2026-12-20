@@ -6,7 +6,7 @@ import { AdminNotice } from "@/components/admin-notice";
 import type { NoticeTone } from "@/lib/admin-notices";
 
 type Purpose = "member" | "booking" | "coupon" | "entitlement" | "payment";
-type Detail = { title?: string; startsAt?: string; endsAt?: string; checkInOpen?: boolean; remainingUses?: number | null; expiresAt?: string | null; amount?: number; status?: string; entitlementType?: string; coins?: number | null };
+type Detail = { title?: string; startsAt?: string; endsAt?: string; checkInOpen?: boolean; remainingUses?: number | null; expiresAt?: string | null; amount?: number; status?: string; entitlementType?: string; coins?: number | null; maxPeople?: number; shareLimit?: number };
 type Result = { valid: boolean; consumed: boolean; qr: { displayName: string; memberCode: string; purpose: Purpose; refId: string | null }; detail?: Detail };
 
 // What each QR grants and what confirming does, in the staff member's language.
@@ -66,6 +66,8 @@ export function AdminQrScanner({ lang }: { lang: "th" | "en" }) {
     };
   }, []);
 
+  // A shared coupon pack (คูปอง 6.1): how many people come in together on this scan (one voucher each).
+  const [people, setPeople] = useState(1);
   async function verify(value: string, consume = false) {
     if (lock.current) return;
     lock.current = true;
@@ -77,14 +79,16 @@ export function AdminQrScanner({ lang }: { lang: "th" | "en" }) {
     try {
       const response = await fetch("/api/admin/qr/verify", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: value.trim(), consume }), signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ token: value.trim(), consume, ...(consume && people > 1 ? { people } : {}) }), signal: AbortSignal.timeout(15000),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || (th ? "ตรวจสอบไม่สำเร็จ" : "Verification failed"));
       setResult(data);
+      if (!consume) setPeople(1);
       if (data.consumed) {
         done = true;
-        setMessage({ tone: "success", text: th ? "บันทึกการใช้สิทธิ์เรียบร้อยแล้ว" : "Redemption recorded successfully" });
+        setMessage({ tone: "success", text: people > 1 ? (th ? `บันทึกการใช้สิทธิ์ ${people} คนแล้ว (ใช้ ${people} ใบ)` : `Recorded ${people} people (${people} vouchers)`) : (th ? "บันทึกการใช้สิทธิ์เรียบร้อยแล้ว" : "Redemption recorded successfully") });
+        setPeople(1);
       }
     } catch (error) {
       // A refusal from the server is an error; no answer at all leaves the result unknown.
@@ -180,7 +184,13 @@ export function AdminQrScanner({ lang }: { lang: "th" | "en" }) {
       {groupCoins ? <p className="qr-scanner-grant">+{groupCoins} Coin</p> : usesLeft !== null ? <p>{th ? `เหลือ ${usesLeft} ครั้ง` : `${usesLeft} uses left`}</p> : null}
       {detail?.expiresAt && purpose !== "booking" ? <p>{th ? "ใช้ได้ถึง" : "Valid until"} {detail.expiresAt}</p> : null}
       {notToday ? <AdminNotice tone="warning">{th ? "เช็คอินได้ในวันที่จอง" : "Check-in opens on the booking day"}</AdminNotice> : null}
-      {result.valid && !result.consumed && purpose !== "payment" && !notToday && <button className="primary" disabled={busy} onClick={() => void verify(token, true)}>{groupCoins ? say([`ให้ ${groupCoins} Coin เข้ากระเป๋าสมาชิก`, `Add ${groupCoins} Coins to the member's wallet`]) : say(confirmLabels[purpose])}</button>}
+      {purpose === "coupon" && !result.consumed && Number(detail?.maxPeople) > 1 ? (
+        <fieldset className="qr-scanner-people">
+          <legend>{th ? `คูปองนี้${detail?.shareLimit === 0 ? "แชร์ได้ไม่จำกัด" : `แชร์ได้ ${detail?.shareLimit} คน`} · เข้าพร้อมกันกี่คน?` : `Shared pack${detail?.shareLimit === 0 ? " (any number)" : ` (${detail?.shareLimit} people)`} · how many come in?`}</legend>
+          {Array.from({ length: Math.min(Number(detail?.maxPeople), 10) }, (_, index) => index + 1).map((count) => <label key={count}><input type="radio" name="scan-people" checked={people === count} onChange={() => setPeople(count)} /> {count} {th ? "คน" : count === 1 ? "person" : "people"}</label>)}
+        </fieldset>
+      ) : null}
+      {result.valid && !result.consumed && purpose !== "payment" && !notToday && <button className="primary" disabled={busy} onClick={() => void verify(token, true)}>{groupCoins ? say([`ให้ ${groupCoins} Coin เข้ากระเป๋าสมาชิก`, `Add ${groupCoins} Coins to the member's wallet`]) : purpose === "coupon" && people > 1 ? say([`ยืนยันเข้า ${people} คน (ใช้ ${people} ใบ)`, `Confirm ${people} people (${people} vouchers)`]) : say(confirmLabels[purpose])}</button>}
       {purpose === "payment" && <AdminNotice tone="info">{th ? "QR การชำระเงินไม่ใช่สิทธิ์เข้าใช้บริการ กรุณาตรวจรายการในระบบการเงิน" : "Payment QR is not an access pass. Review it in payments."}</AdminNotice>}
     </div>}
   </section>;

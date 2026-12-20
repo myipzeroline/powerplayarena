@@ -8,8 +8,9 @@ import { notWalkIn } from "@/lib/walk-in";
 //   cancelStalePayments: payment requests nobody paid are cancelled (3 days, or once the booked
 //     session has ended), so the queue only holds what staff can act on. A request with a slip
 //     always waits for staff; counter "pay later" holds have no payment request and stay.
-//   sendReminders: a paid court booking starting within 2 hours, a package ending within 3 days.
-//     member_reminders records each one, so a job running every few minutes never repeats it.
+//   sendReminders: a paid court booking starting within 2 hours, a package ending within 14 days (the
+//     first notice, two weeks ahead: ภาพรวม 1.3) and again within 3 days. member_reminders records each
+//     one, so a job running every few minutes never repeats it.
 
 type Connection = Pick<mysql.PoolConnection, "execute">;
 export type JobNotice = { userId: number; title: string; body: string };
@@ -17,7 +18,9 @@ type StaleRow = { id: number; paymentNo: string; userId: number; bookingId: numb
 
 const staleSql = "SELECT p.id, p.payment_no paymentNo, p.user_id userId, p.booking_id bookingId, p.amount, CAST(p.metadata AS CHAR) metadataText, COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.metadata, '$.itemName')), b.title) itemName FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id WHERE p.status = 'created' AND p.slip_uploaded_at IS NULL AND ((p.booking_id IS NULL AND p.created_at < NOW() - INTERVAL 3 DAY) OR (p.booking_id IS NOT NULL AND b.ends_at < NOW())) ORDER BY p.id LIMIT 200 FOR UPDATE";
 const soonSql = `SELECT b.id, b.user_id userId, b.title, DATE_FORMAT(b.starts_at, '%H:%i') startTime FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.status = 'paid' AND b.starts_at > NOW() AND b.starts_at <= NOW() + INTERVAL 2 HOUR AND b.guest_name IS NULL AND ${notWalkIn("u")} AND u.status = 'active' ORDER BY b.starts_at LIMIT 500`;
-const endingSql = "SELECT m.id, m.user_id userId, m.plan_name planName, DATE_FORMAT(m.ends_at, '%Y-%m-%d') endsOn FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.status = 'active' AND m.ends_at > NOW() AND m.ends_at <= NOW() + INTERVAL 3 DAY AND u.status = 'active' AND NOT EXISTS (SELECT 1 FROM memberships n WHERE n.user_id = m.user_id AND n.status = 'active' AND n.ends_at > m.ends_at) ORDER BY m.ends_at LIMIT 500";
+const endingWithin = (days: number) => `SELECT m.id, m.user_id userId, m.plan_name planName, DATE_FORMAT(m.ends_at, '%Y-%m-%d') endsOn FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.status = 'active' AND m.ends_at > NOW() AND m.ends_at <= NOW() + INTERVAL ${days} DAY AND u.status = 'active' AND NOT EXISTS (SELECT 1 FROM memberships n WHERE n.user_id = m.user_id AND n.status = 'active' AND n.ends_at > m.ends_at) ORDER BY m.ends_at LIMIT 500`;
+const endingSql = endingWithin(3);
+const ending14Sql = endingWithin(14);
 
 function parseMetadata(value: string | null) {
   if (!value) return {} as Record<string, unknown>;
@@ -53,7 +56,7 @@ export async function cancelStalePayments(conn: Connection): Promise<JobNotice[]
 }
 
 // True only for the run that recorded the reminder (INSERT IGNORE: 1 row, or 0 when already sent).
-async function firstTime(conn: Connection, kind: "booking_soon" | "membership_ending", refId: number, userId: number) {
+async function firstTime(conn: Connection, kind: "booking_soon" | "membership_ending" | "membership_ending_14", refId: number, userId: number) {
   const [result] = await conn.execute("INSERT IGNORE INTO member_reminders (kind, ref_id, user_id) VALUES (?, ?, ?)", [kind, refId, userId]);
   return Number((result as { affectedRows?: number }).affectedRows) === 1;
 }
@@ -68,9 +71,20 @@ export async function sendReminders(conn: Connection): Promise<JobNotice[]> {
     notices.push(notice);
   }
   const [ending] = await conn.execute(endingSql);
+  const finalNotice = new Set<number>();
   for (const membership of ending as { id: number; userId: number; planName: string; endsOn: string }[]) {
+    finalNotice.add(Number(membership.id));
     if (!(await firstTime(conn, "membership_ending", membership.id, membership.userId))) continue;
     const notice = { userId: Number(membership.userId), title: "แพ็กเกจใกล้หมดอายุ", body: `${membership.planName} หมดอายุ ${thaiDate(membership.endsOn)} · ต่ออายุได้ในแอป` };
+    await notifyMember(conn, notice.userId, notice.title, notice.body);
+    notices.push(notice);
+  }
+  // Two weeks ahead: one notice per package, not repeated by the 3-day notice of the same run.
+  const [ending14] = await conn.execute(ending14Sql);
+  for (const membership of ending14 as { id: number; userId: number; planName: string; endsOn: string }[]) {
+    if (finalNotice.has(Number(membership.id))) continue;
+    if (!(await firstTime(conn, "membership_ending_14", membership.id, membership.userId))) continue;
+    const notice = { userId: Number(membership.userId), title: "แพ็กเกจจะหมดอายุใน 2 สัปดาห์", body: `${membership.planName} หมดอายุ ${thaiDate(membership.endsOn)} · ต่ออายุได้ในแอป หรือติดต่อเคาน์เตอร์` };
     await notifyMember(conn, notice.userId, notice.title, notice.body);
     notices.push(notice);
   }

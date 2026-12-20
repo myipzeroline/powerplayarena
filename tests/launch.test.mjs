@@ -351,9 +351,17 @@ function salesRoute(body, conn) {
 test("counter sale records a paid staff-attributed payment and grants the plan at the server price", async () => {
   const { NextRequest } = require("next/server");
   const conn = saleConnection();
-  const response = await salesRoute({ userId: 2, kind: "content", itemId: 101, method: "cash", requestId: "sale-req-0001", amount: 1, expectedAmount: 19200 }, conn).POST(new NextRequest("http://localhost/api/admin/sales", { method: "POST" }));
+  const unsigned = saleConnection();
+  const refused = await salesRoute({ userId: 2, kind: "content", itemId: 101, method: "cash", requestId: "sale-req-0000", expectedAmount: 19200 }, unsigned).POST(new NextRequest("http://localhost/api/admin/sales", { method: "POST" }));
+  assert.equal(refused.status, 409, "a membership is sold after its agreement is filled in (เพิ่มเติม 9)");
+  assert.equal((await refused.json()).code, "CONTRACT_REQUIRED");
+  assert.equal(unsigned.statements.some(([sql]) => sql.startsWith("INSERT INTO payments")), false);
+  const response = await salesRoute({ userId: 2, kind: "content", itemId: 101, method: "cash", requestId: "sale-req-0001", amount: 1, expectedAmount: 19200, contractId: 12 }, conn).POST(new NextRequest("http://localhost/api/admin/sales", { method: "POST" }));
   assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), { paymentNo: "PAYSALE1", status: "paid" });
+  assert.deepEqual(await response.json(), { paymentNo: "PAYSALE1", status: "paid", contractId: 12 });
+  const [linkSql, linkParams] = conn.statements.find(([sql]) => sql.startsWith("UPDATE member_contracts"));
+  assert.match(linkSql, /payment_id IS NULL/);
+  assert.deepEqual([linkParams[0], linkParams[3], linkParams[4], linkParams[5]], [77, 12, 2, "membership"], "the agreement is tied to this payment and member");
   const [paySql, payParams] = conn.statements.find(([sql]) => sql.startsWith("INSERT INTO payments"));
   assert.match(paySql, /request_id/);
   assert.deepEqual(payParams.slice(1, 5), [2, "cash", 19200, "paid"], "server price, cash, paid");
@@ -1029,7 +1037,7 @@ function dashboardRows(sql) {
   if (sql.includes("FROM bookings b")) return [{ bookingNo: "BK1", displayName: "สมาชิก A", sportName: "แบดมินตัน", courtName: "Court 1", startsAt: "2026-11-01T11:00:00.000Z", endsAt: "2026-11-01T12:00:00.000Z", status: "paid" }];
   if (sql.includes("FROM users WHERE status = 'active'")) return [{ total: 420, newToday: 2, newMonth: 15 }];
   if (sql.includes("COUNT(DISTINCT user_id)")) return [{ total: 180 }];
-  if (sql.includes("INTERVAL 7 DAY")) return [{ id: 9, displayName: "สมาชิก B", memberCode: "PPA-9", phone: "0811111111", planName: "Fitness 1 เดือน", endsAt: "2026-11-04T10:00:00.000Z" }];
+  if (sql.includes("INTERVAL 14 DAY")) return [{ id: 9, displayName: "สมาชิก B", memberCode: "PPA-9", phone: "0811111111", planName: "Fitness 1 เดือน", endsAt: "2026-11-04T10:00:00.000Z" }];
   return [];
 }
 
@@ -1064,6 +1072,7 @@ test("dashboard figures come from SQL for stated periods and only for roles allo
   assert.equal(owner.schedule.length, 1);
   assert.deepEqual(owner.bookingsToday, { total: 75, checkedIn: 20 }, "today's figures count every booking, not the schedule rows shown");
   assert.equal(owner.members.expiring[0].memberCode, "PPA-9");
+  assert.equal(owner.members.expiringDays, 14, "members whose package ends within two weeks (ภาพรวม 1.3)");
   assert.equal(owner.members.withMembership, 180);
   const sales = seen.find((sql) => sql.includes("salesMonth"));
   assert.match(sales, /COALESCE\(JSON_VALUE\(metadata, '\$\.kind'\), ''\) <> 'wallet_topup'/, "sales exclude wallet top-ups");
@@ -1079,7 +1088,7 @@ test("dashboard figures come from SQL for stated periods and only for roles allo
   assert.match(bookingCounts, /COUNT\(CASE WHEN b\.status = 'checked_in' THEN 1 END\) checkedIn/);
   assert.doesNotMatch(bookingCounts, /LIMIT/, "the day's count is not capped");
   assert.match(scheduleRows, /AND b\.ends_at > NOW\(\) ORDER BY b\.starts_at, c\.name LIMIT 60$/, "the schedule lists what is playing now and next, not the morning's finished games");
-  assert.match(seen.find((sql) => sql.includes("INTERVAL 7 DAY")), /NOT EXISTS \(SELECT 1 FROM memberships n WHERE n\.user_id = m\.user_id AND n\.status = 'active' AND n\.ends_at > m\.ends_at\)/, "members who already renewed are not listed");
+  assert.match(seen.find((sql) => sql.includes("INTERVAL 14 DAY")), /NOT EXISTS \(SELECT 1 FROM memberships n WHERE n\.user_id = m\.user_id AND n\.status = 'active' AND n\.ends_at > m\.ends_at\)/, "members who already renewed are not listed");
 
   const finance = await loadDashboard(only("dashboard.view", "payments.manage"), run);
   assert.ok(finance.queue && finance.sales);
@@ -1096,7 +1105,7 @@ test("dashboard figures come from SQL for stated periods and only for roles allo
 
 test("the dashboard refreshes through a staff-only endpoint", async () => {
   const route = load("app/api/admin/dashboard/route.ts", {
-    "@/lib/admin-auth": { assertAdminRequest: async () => null, getAdminIdentity: async () => ({ id: 7, roleCode: "finance", permissionCodes: ["dashboard.view", "payments.manage"] }), adminSessionCookieName: () => "session", hasAdminPermission: (admin, code) => admin.roleCode === "super_admin" || admin.permissionCodes.includes(code) },
+    "@/lib/admin-auth": { assertAdminRequest: async () => null, getAdminIdentity: async () => ({ id: 7, roleCode: "finance", permissionCodes: ["dashboard.view", "payments.manage"] }), adminSessionCookieName: () => "session", hasAdminPermission: (admin, code) => admin.roleCode === "super_admin" || admin.permissionCodes.includes(code), isApprover: () => false },
     "@/lib/admin-dashboard": { loadDashboard: async (can) => ({ sales: can("payments.manage") ? { month: 1 } : undefined, schedule: can("bookings.manage") ? [] : undefined }) },
   });
   const { NextRequest } = require("next/server");

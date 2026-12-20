@@ -22,8 +22,22 @@ for (const href of [...styles.matchAll(/href="([^"]+)"/g)].map((match) => match[
 const fontClass = pageHtml.match(/<html[^>]+class="([^"]+)"/)?.[1] || "";
 const user = { id: 1, displayName: "สมาชิกทดสอบหน้าจอ Responsive Layout", memberCode: "PPA-TEST", phone: "0000000000", email: "test@example.invalid", status: "active" };
 const trainer = { id: 1, slug: "coach", name: "Trainer responsive test", nickname: "Coach", role: "Personal Trainer", avatar: "PPA", experience: "5 years", startPrice: 1000, active: true, sortOrder: 1, certifications: [], specialties: [], packages: [], weeklySchedule: [] };
-const bookings = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, bookingNo: `BK-TEST-${i}`, title: "ทดสอบรายการจองที่มีชื่อยาวสำหรับทุกขนาดหน้าจอ", displayName: user.displayName, sportName: "Badminton", courtName: "Court A", startsAt: "2026-12-10T10:00:00+07:00", endsAt: "2026-12-10T11:00:00+07:00", status: "paid", amount: 200, players: 2 }));
+// Upcoming bookings (three days from the run), so "ยกเลิก" is offered whatever day the check runs.
+const bookingDay = new Date(Date.now() + 3 * 86400000 + 7 * 3600000).toISOString().slice(0, 10);
+const bookings = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, bookingNo: `BK-TEST-${i}`, title: "ทดสอบรายการจองที่มีชื่อยาวสำหรับทุกขนาดหน้าจอ", displayName: user.displayName, sportName: "Badminton", courtName: "Court A", startsAt: `${bookingDay}T10:00:00+07:00`, endsAt: `${bookingDay}T11:00:00+07:00`, status: "paid", amount: 200, players: 2 }));
 const isoIn = (days) => new Date(Date.now() + days * 86400000).toISOString();
+// เพิ่มเติม 9: a membership is paid after its agreement. The form starts with the member's last details
+// (GET /api/contracts below); every key point must be ticked before "ยอมรับและไปชำระเงิน".
+async function acceptContract(page, shot, submitName = "ยอมรับและไปชำระเงิน") {
+  const form = page.locator(".contract-form");
+  await form.waitFor();
+  const submit = form.getByRole("button", { name: submitName, exact: true });
+  await submit.click();
+  await form.locator(".contract-error").filter({ hasText: "ติ๊กยอมรับเงื่อนไขให้ครบทุกข้อ" }).waitFor();
+  for (const box of await form.locator(".contract-accept input[type=checkbox]").all()) await box.check();
+  if (shot) await page.screenshot({ path: shot, fullPage: true });
+  await submit.click();
+}
 const catalogItem = (id, contentType, title, price, sortOrder, metadata, extra = {}) => ({ id, contentType, slug: `fixture-${id}`, title, price, sortOrder, icon: "", targetScreen: "plans", metadata: JSON.stringify(metadata), ...extra });
 const packageCatalog = [
   catalogItem(201, "membership_plan", "Fitness (12 เดือน)", 19200, 110, { tab: "monthly", group: "12m", variant: "base", label: "Fitness (12 เดือน)", featured: true, badge: "คุ้มสุด", perks: ["เข้าใช้ไม่จำกัดตลอด 12 เดือน", "เข้าใช้ฟิตเนสไม่จำกัด", "จองผ่านแอปได้ทันที"], months: 12, pausesAllowed: 2 }, { actionLabel: "เลือกแพ็กเกจนี้" }),
@@ -56,6 +70,59 @@ const couponStore = [[10, 1600, 2400, 60, ""], [120, 12000, 18000, 365, "BEST SE
   .concat([{ id: 393, code: "PILATES-ROOM-1", name: "Pilates Rent Private Room 1 ครั้ง", category: "pilates-rent-room", price: 700, totalUses: 1, validityDays: 30, sortOrder: 156, metadata: JSON.stringify({ program: "pilates-rent-room", label: "1 ครั้ง", note: "เช่าห้อง 1.5 ชั่วโมง" }) }])
   .concat([[1, 590, 1, 30, "1 ครั้ง"], [10, 4900, 10, 60, "10 ครั้ง"]].map(([uses, price, total, days, label], index) => ({ id: 380 + index, code: `HYROX-CLASS-${uses}`, name: `HYROX Class ${label}`, category: "hyrox-class", price, totalUses: total, validityDays: days, sortOrder: 110 + index, metadata: JSON.stringify({ program: "hyrox-class", label }) })))
   .concat([{ id: 390, code: "AIRFIT-P1-TRIAL", name: "Airfit Private 1:1 2 Trial", category: "airfit-private-1", price: 1590, totalUses: 2, validityDays: 30, sortOrder: 121, metadata: JSON.stringify({ program: "airfit-private-1", label: "2 Trial", note: "ทดลองครั้งแรก", oncePerMember: true }) }, { id: 391, code: "AIRFIT-GROUP-50", name: "Airfit Group Class 50 ครั้ง", category: "airfit-group", price: 22000, totalUses: 50, validityDays: 365, sortOrder: 135, metadata: JSON.stringify({ program: "airfit-group", label: "50 ครั้ง", badge: "Grand Opening" }) }, { id: 392, code: "PILATES-PA-10", name: "Pilates Private 1/1 All 10 ครั้ง", category: "pilates-private-all", price: 10900, totalUses: 10, validityDays: 90, sortOrder: 142, metadata: JSON.stringify({ program: "pilates-private-all", label: "10 ครั้ง" }) }]);
+// Release 2026-12-19 (ระบบหลังบ้าน): prices and times, icon switches, price approvals, the staff discount and
+// the sales report.
+const reportDay = (offset) => new Date(Date.now() + 7 * 3600 * 1000 + offset * 86400000).toISOString().slice(0, 10);
+const pricesFixture = {
+  packages: [
+    { id: 201, contentType: "membership_plan", slug: "fitness-12m", title: "Fitness (12 เดือน)", price: 19200, promoPrice: 16800, promoFrom: null, promoUntil: "2027-01-31", active: 1, metadata: JSON.stringify({ tab: "monthly", group: "12m", months: 12 }) },
+    { id: 203, contentType: "membership_plan", slug: "fitness-1m", title: "Fitness 1 เดือน", price: 2000, promoPrice: 1800, promoFrom: null, promoUntil: null, active: 1, metadata: JSON.stringify({ tab: "monthly", group: "1m", months: 1 }) },
+    { id: 206, contentType: "time_pass", slug: "fitness-1-visit", title: "Fitness 1 ครั้ง", price: 200, promoPrice: null, promoFrom: null, promoUntil: null, active: 1, metadata: JSON.stringify({ tab: "time", days: 1 }) },
+    { id: 240, contentType: "shop_item", slug: "shuttlecock", title: "ลูกแบดมินตัน 1 หลอด (ชื่อยาวสำหรับทดสอบหน้าจอแคบ)", price: 450, promoPrice: null, promoFrom: null, promoUntil: null, active: 1, metadata: "{}" },
+  ],
+  coupons: [
+    { id: 300, code: "FIT-COUPON-10", name: "คูปอง Fitness 10 ใบ", price: 1600, promoPrice: null, totalUses: 10, validityDays: 60, active: 1, metadata: JSON.stringify({ tab: "coupon", shareLimit: 2 }) },
+    { id: 302, code: "FIT-COUPON-120", name: "คูปอง Fitness 120 ใบ", price: 12000, promoPrice: 10800, promoFrom: "2026-12-01", promoUntil: "2026-12-31", totalUses: 120, validityDays: 365, active: 1, metadata: JSON.stringify({ tab: "coupon", shareLimit: 0 }) },
+  ],
+  sports: [{ id: 1, slug: "badminton", name: "แบดมินตัน", icon: "🏸", baseRate: 180, nightRate: 250, nightFrom: 16, openHour: 8, closeHour: 23, promoRate: 150, promoNightRate: null, promoFrom: null, promoUntil: "2027-01-15" }, { id: 5, slug: "basketball", name: "บาสเกตบอล", icon: "🏀", baseRate: 800, nightRate: 1200, nightFrom: 16, openHour: 8, closeHour: 21 }],
+  courts: [{ id: 1, sportId: 1, sportName: "แบดมินตัน", name: "สนาม 1", zone: "โซน A", courtKind: null, hourlyRate: null, nightRate: null, status: "available", isPublic: 1 }, { id: 2, sportId: 1, sportName: "แบดมินตัน", name: "สนาม 2", zone: "โซน A", courtKind: null, hourlyRate: 200, nightRate: 280, status: "maintenance", isPublic: 1 }, { id: 20, sportId: 5, sportName: "บาสเกตบอล", name: "3x3 Half Court", zone: "อินดอร์", courtKind: "3x3", hourlyRate: 500, nightRate: 750, status: "available", isPublic: 0 }],
+  classes: [{ id: 41, slug: "hyrox-class", title: "CrossFit Class", price: 590, active: 1, metadata: JSON.stringify({ kind: "coupon" }) }, { id: 42, slug: "pilates-group", title: "Pilates Group", price: 0, active: 1, metadata: JSON.stringify({ kind: "free" }) }],
+  rooms: [{ id: 51, sportName: "แบดมินตัน", title: "มือใหม่", kind: "rank", price: 100, slots: "18:00–20:00, 20:00–22:00", active: 1 }],
+  trainers: [{ id: 1, name: "Trainer responsive test", nickname: "Coach", startPrice: 1000, packages: null, employment: "active" }],
+  pending: [{ entity: "content-price", entityId: 203, id: 71, summary: "Fitness 1 เดือน 2,000 → 1,900 ฿" }],
+  canApprove: true,
+};
+const iconsFixture = { appHidden: ["svc:groups"], menuHidden: ["bigscreen"], lockedMenus: ["dashboard", "icons", "system"], sports: [{ id: 1, slug: "badminton", name: "แบดมินตัน", icon: "🏸", requiresBooking: 1, active: 1 }, { id: 5, slug: "basketball", name: "บาสเกตบอล", icon: "🏀", requiresBooking: 1, active: 1 }, { id: 9, slug: "pilates", name: "Pilates", icon: "🤸", requiresBooking: 0, active: 1 }] };
+const approvalsFixture = {
+  pending: [{ id: 71, entity: "coupon", entityId: 300, action: "update", summary: "แก้ไขคูปอง Fitness 10 ใบ (FIT-COUPON-10) 1,500 ฿ · 10 ครั้ง · 60 วัน · แชร์ได้ 2 คน", status: "pending", requestedBy: 2, requestedByName: "พนักงานต้อนรับ", decidedByName: null, decidedAt: null, note: null, createdAt: "2026-12-19T09:30:00+07:00", beforeValues: JSON.stringify({ price: 1600, totalUses: 10 }) }],
+  recent: [{ id: 70, entity: "sport-rates", entityId: 1, action: "update", summary: "ราคาแบดมินตัน 180 / 250 ฿", status: "approved", requestedBy: 2, requestedByName: "พนักงานต้อนรับ", decidedByName: "ผู้จัดการ", decidedAt: "2026-12-18T17:00:00+07:00", note: null, createdAt: "2026-12-18T16:00:00+07:00", beforeValues: null }],
+  canApprove: true,
+  me: 1,
+};
+const staffDiscountsFixture = {
+  deal: { id: 90, title: "ส่วนลดพนักงาน", subtitle: null, icon: "🪪", active: true, metadata: null, settings: { uses: 3, percents: { staff: 20, affiliate: 15, academy: 15, family: 10, parttime: 10 }, scope: ["fitness", "swim", "hyrox", "pilates", "airfit"] } },
+  people: [{ id: 1, userId: 3, memberCode: "PPA-B0000003", appName: "แม่พนักงาน", category: "family", fullName: "สมศรี ใจดี (ครอบครัวพนักงานชื่อยาวสำหรับทดสอบ)", usesPerYear: 3, status: "active", expiresOn: null, note: null, usedThisYear: 1, givenThisYear: 200 }],
+  year: "2026",
+};
+const salesCategoryKeys = ["courts", "classes", "membership", "time_pass", "coupon", "trainer", "shop", "renewal", "other"];
+const salesReportFixture = {
+  from: reportDay(-29), to: reportDay(0), total: 51240, count: 38, topups: 3000,
+  channel: [{ key: "app", total: 38240, count: 30 }, { key: "counter", total: 13000, count: 8 }],
+  category: salesCategoryKeys.map((key, index) => ({ key, total: [9800, 4130, 19200, 1400, 9600, 5000, 900, 500, 0][index], count: [14, 7, 3, 7, 4, 1, 2, 1, 0][index] })),
+  sellers: [{ id: 1, name: "ผู้ดูแลระบบทดสอบ", staffType: "sales", total: 13000, count: 8, commissionRate: 5, commission: 650 }],
+  trainers: [{ id: 1, name: "Trainer responsive test", workType: "freelance", total: 5000, count: 1, commissionRate: 40, commission: 2000 }],
+  promotions: [{ key: "promotion", total: 16800, count: 1, given: 2400 }, { key: "staff", total: 1440, count: 1, given: 160 }, { key: "deal", total: 1800, count: 1, given: 200 }],
+  staffDiscounts: [{ key: "family", total: 1440, count: 1, given: 160 }],
+  days: Array.from({ length: 30 }, (_, index) => { const total = (index * 137) % 3000; return { day: reportDay(index - 29), total, app: Math.round(total * 0.7), counter: total - Math.round(total * 0.7), values: { courts: total } }; }),
+  points: { pointsEarned: 51240, pointsUsed: 1200, coinsEarned: 38, coinsUsed: 5 },
+  giveaways: { weeklyCoupons: 4, trainerBonusHours: 2, trainerBonusValue: 3000 },
+  labels: {
+    staffTypes: { th: { staff: "พนักงานประจำ", sales: "เซลล์", freelance: "ฟรีแลนซ์ (ค่าคอม)", court: "Staff สนาม", parttime: "พนักงาน Part-time", trainer: "เทรนเนอร์" }, en: { staff: "Staff", sales: "Sales", freelance: "Freelance (commission)", court: "Court staff", parttime: "Part-time", trainer: "Trainer" } },
+    staffCategories: { th: { staff: "พนักงาน", affiliate: "พนักงานในเครือ", academy: "พนักงาน Academy", family: "ครอบครัวพนักงาน (สายตรง)", parttime: "พนักงาน Part-time" }, en: { staff: "Staff", affiliate: "Affiliated company staff", academy: "Academy staff", family: "Staff family (direct)", parttime: "Part-time staff" } },
+    categories: { th: { courts: "สนามและ Buffet Rank", classes: "คลาส", membership: "สมาชิกรายเดือน/ปี", time_pass: "บัตรรายวัน/สัปดาห์", coupon: "คูปอง", trainer: "เทรนเนอร์ส่วนตัว", shop: "อุปกรณ์และสินค้า", renewal: "พักสมาชิก/ต่ออายุคูปอง", other: "อื่นๆ" }, en: { courts: "Courts and Buffet Rank", classes: "Classes", membership: "Memberships", time_pass: "Day / week passes", coupon: "Coupons", trainer: "Personal training", shop: "Equipment and shop", renewal: "Pauses / coupon renewals", other: "Other" } },
+  },
+  capped: false,
+};
 const ledgerNote = "ซื้อคูปอง คูปอง Fitness 10 ใบ";
 // Coin rewards and club settings (support contact, PDPA policy) edited in AdminConsole.
 const launchContent = [
@@ -124,7 +191,16 @@ const dashboardFixture = {
   members: { active: 420, newToday: 2, newMonth: 15, withMembership: 180, expiring: [
     { id: 9, displayName: "สมาชิกทดสอบที่ชื่อยาวสำหรับหน้าจอแคบ", memberCode: "PPA-0009", phone: "0811111111", planName: "Fitness 1 เดือน", endsAt: isoIn(2) },
     { id: 10, displayName: "สมาชิกหมดวันนี้", memberCode: "PPA-0010", phone: null, planName: "Fitness 1 เดือน", endsAt: `${bangkokDay(0)}T23:59:00+07:00` },
-  ] },
+  ], expiringDays: 14,
+  // ภาพรวม 1.4: members split by the price they paid.
+  split: {
+    regular: 120, promotion: 60,
+    regularRows: [{ userId: 1, displayName: "สมาชิกจ่ายปกติ", memberCode: "PPA-0001", phone: "0811111111", planName: "Fitness (12 เดือน)", endsAt: isoIn(200), amount: 19200, pricing: "regular" }],
+    promotionRows: [{ userId: 2, displayName: "สมาชิกโปรโมชันชื่อยาวสำหรับหน้าจอแคบ", memberCode: "PPA-0002", phone: null, planName: "Fitness (12 เดือน)", endsAt: isoIn(300), amount: 16800, pricing: "promotion" }, { userId: 3, displayName: "แม่พนักงาน", memberCode: "PPA-0003", phone: null, planName: "Fitness 1 เดือน", endsAt: isoIn(20), amount: 1800, pricing: "staff" }],
+  } },
+  // ภาพรวม 1.2: the daily summary, one small chart per figure.
+  trend: ["visits", "bookings", "sales", "newMembers"].map((key, series) => ({ key, days: dashDays.map((day, index) => ({ day: day.day, total: key === "sales" ? day.total : (index * (series + 3)) % 17, count: 1 })) })),
+  approvals: { pending: 1 },
 };
 // PPA app analysis fixtures: Big Screen guide, Buffet Rank, classes, transaction history, sport page.
 const wallAt = (offsetMinutes) => new Date(Date.now() + 7 * 3600 * 1000 + offsetMinutes * 60000).toISOString().slice(0, 19).replace("T", " ");
@@ -353,6 +429,7 @@ try {
   const saleRequests = [];
   // Member checkouts (packages and coupons) open the QR page with what was bought.
   const memberPayments = [];
+  const contractRequests = [];
   const claimRequests = [];
   let emptyTimetable = false;
   const verifyRequests = [];
@@ -402,9 +479,15 @@ try {
     if (url.pathname === "/api/admin/sales") {
       if (route.request().method() === "POST") {
         saleRequests.push(route.request().postDataJSON());
-        return route.fulfill({ status: 201, json: { paymentNo: "PAY-SALE-UI" } });
+        return route.fulfill({ status: 201, json: { paymentNo: "PAY-SALE-UI", status: "paid", contractId: saleRequests.at(-1).contractId ?? null } });
       }
-      return route.fulfill({ json: { content: [{ id: 5, contentType: "membership_plan", title: "Fitness 1 เดือน", price: 1500 }], coupons: [] } });
+      return route.fulfill({ json: { content: [{ id: 5, contentType: "membership_plan", title: "Fitness 1 เดือน", price: 1500, scope: "fitness" }, { id: 6, contentType: "shop_item", title: "ลูกแบด 1 หลอด", price: 450, scope: null }], coupons: [], staffDiscount: null } });
+    }
+    // The membership agreement filled in at the counter before the sale (เพิ่มเติม 9).
+    if (url.pathname === "/api/admin/contracts" && route.request().method() === "GET") return route.fulfill({ json: { details: null, profile: { displayName: "สมาชิกทดสอบ", phone: "0812345678" } } });
+    if (url.pathname === "/api/admin/contracts" && route.request().method() === "POST") {
+      contractRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { id: 601, contractNo: "GYM-000601" } });
     }
     if (route.request().method() === "DELETE") deleteRequests.push(url.pathname);
     if (url.pathname === "/api/admin/courts/blocks" && route.request().method() === "POST") {
@@ -505,6 +588,12 @@ try {
       claimRequests.push(route.request().postDataJSON());
       return route.fulfill({ status: 201, json: { ok: true, slug: "deal-package-10", kind: "discount", percent: 10, until: "2026-11-15", coupon: null } });
     }
+    // เพิ่มเติม 9: the agreement before a membership payment; the form starts with the last details given.
+    if (url.pathname === "/api/contracts" && route.request().method() === "GET") return route.fulfill({ json: { details: { fullName: "Member Test", phone: "081-234-5678", idCard: "1100100100100", address: "99 ถนนทดสอบ เขตทดสอบ กรุงเทพฯ 10000" }, profile: { displayName: "Member Test", phone: "0812345678" } } });
+    if (url.pathname === "/api/contracts" && route.request().method() === "POST") {
+      contractRequests.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { id: 500 + contractRequests.length, contractNo: `GYM-${String(500 + contractRequests.length).padStart(6, "0")}` } });
+    }
     if (url.pathname === "/api/member-verify" && route.request().method() === "POST") {
       verifyRequests.push(route.request().postDataJSON());
       return route.fulfill({ status: 201, json: { phone: "081-xxx-5678", expiresIn: 300, devCode: "1234" } });
@@ -528,6 +617,11 @@ try {
     if (url.pathname === "/api/admin/groups" && url.searchParams.has("id")) return route.fulfill({ json: adminGroupDetail });
     if (url.pathname === "/api/admin/groups") return route.fulfill({ json: adminGroupsFixture });
     if (url.pathname === "/api/admin/ppa-members") return route.fulfill({ json: adminPpaMembers });
+    if (url.pathname === "/api/admin/prices" && route.request().method() === "GET") return route.fulfill({ json: pricesFixture });
+    if (url.pathname === "/api/admin/icons" && route.request().method() === "GET") return route.fulfill({ json: iconsFixture });
+    if (url.pathname === "/api/admin/approvals" && route.request().method() === "GET") return route.fulfill({ json: approvalsFixture });
+    if (url.pathname === "/api/admin/staff-discounts" && route.request().method() === "GET") return route.fulfill({ json: staffDiscountsFixture });
+    if (url.pathname === "/api/admin/reports/sales") return route.fulfill({ json: salesReportFixture });
     if (url.pathname === "/api/qr") {
       qrRequests.push(Object.fromEntries(url.searchParams));
       if (qrMode === "success") return route.fulfill({ json: { svg: fixtureQrSvg, title: "PPA", expiresIn: 30 } });
@@ -713,9 +807,11 @@ try {
         if (viewport.width === 390) await page.screenshot({ path: `${outDir}/member-otp-390.png`, fullPage: true });
         if (viewport.width === 390) {
           for (const key of "1234") await page.locator(".keypad button").filter({ hasText: new RegExp(`^${key}$`) }).click();
+          await acceptContract(page);
           await page.locator(".pay-scan").waitFor();
           assert.deepEqual(verifyRequests.slice(-2), [{ memberNo: "123456" }, { memberNo: "123456", code: "1234" }]);
-          assert.equal(memberPayments.at(-1).contentId, 231, "verified: straight on to the QR payment");
+          assert.equal(memberPayments.at(-1).contentId, 231, "verified: the agreement, then the QR payment");
+          assert.equal(memberPayments.at(-1).contractId, 500 + contractRequests.length, "the payment carries the accepted agreement");
           assert.match(await page.locator(".pay-scan").innerText(), /5,000 ฿[\s\S]*แพ็กเกจสระว่ายน้ำ Member/);
         }
       }
@@ -821,7 +917,7 @@ try {
         await page.getByRole("button", { name: "ข้อมูลการใช้งาน", exact: true }).click();
         const info = page.getByRole("dialog", { name: "ข้อมูลการใช้งานคูปอง" });
         await info.waitFor();
-        assert.match(await info.innerText(), /แชร์ได้ 1 ใบต่อเพื่อน 1 คน[\s\S]*10 ใบ 2 เดือน · 120 ใบ 1 ปี[\s\S]*500 ฿ ต่อ 1 เดือน/);
+        assert.match(await info.innerText(), /แชร์ได้ตามที่ระบุในแต่ละแพ็ก[\s\S]*10 ใบ 2 เดือน · 120 ใบ 1 ปี[\s\S]*500 ฿ ต่อ 1 เดือน/);
         const infoBox = await info.locator(".coupon-info-sheet").boundingBox();
         assert.ok(infoBox.x >= 0 && infoBox.x + infoBox.width <= viewport.width + 1, `usage info fits ${viewport.width}`);
         if (viewport.width === 390) await page.screenshot({ path: `${outDir}/plans-coupon-info-390.png` });
@@ -919,7 +1015,7 @@ try {
       }
       results.push({ area: "member", screen, viewport, metrics });
     }
-    for (const tab of ["dashboard", "members", "bookings", "rank", "classes", "promotions", "groups", "bigscreen", "staff", "roles", "reports", "trainers", "content", "coupons", "audit", "security", "system", "analysis", "scanner"]) {
+    for (const tab of ["dashboard", "members", "bookings", "rank", "classes", "promotions", "groups", "bigscreen", "staff", "roles", "reports", "trainers", "content", "coupons", "prices", "icons", "audit", "security", "system", "analysis", "scanner"]) {
       await page.goto(`${base}/__responsive__/admin?tab=${tab}`);
       await page.locator(".admin-main").waitFor();
       await page.evaluate(() => document.fonts.ready);
@@ -942,6 +1038,22 @@ try {
           await page.getByLabel("รับต่อรอบ (คน)").waitFor();
           await page.getByRole("button", { name: "ยกเลิก", exact: true }).last().click();
         }
+      }
+      if (tab === "prices") {
+        // ภาพรวม 1.6 / ระบบจอง 2.6: every price, its promotion and the hours on one page.
+        await page.locator(".admin-price-list, .admin-prices table, .admin-panel").first().waitFor();
+        await page.getByText("Fitness (12 เดือน)", { exact: false }).first().waitFor();
+        if ([390, 1440].includes(viewport.width)) await page.screenshot({ path: `${outDir}/admin-prices-${viewport.width}.png`, fullPage: true });
+      }
+      if (tab === "icons") {
+        await page.getByText("แบดมินตัน", { exact: false }).first().waitFor();
+        if ([390, 1440].includes(viewport.width)) await page.screenshot({ path: `${outDir}/admin-icons-${viewport.width}.png`, fullPage: true });
+      }
+      if (tab === "coupons" && [390, 1440].includes(viewport.width)) {
+        // คูปอง 6.2: changes by staff below manager level wait for a manager.
+        await page.locator(".admin-approvals li").first().waitFor();
+        assert.match(await page.locator(".admin-approvals").innerText(), /FIT-COUPON-10[\s\S]*พนักงานต้อนรับ/);
+        await page.screenshot({ path: `${outDir}/admin-coupons-approvals-${viewport.width}.png`, fullPage: true });
       }
       if (tab === "groups") {
         // Back office · Groups (ก๊วน): what members created, moderation and the group Coins at the counter.
@@ -986,20 +1098,37 @@ try {
         await page.locator(".member-editor > .admin-notice.success").filter({ hasText: "บันทึกการปรับเครดิตแล้ว" }).waitFor();
         if (viewport.width === 1440) {
           // Counter sale: the in-app confirmation replaces the browser's confirm box.
-          await page.getByRole("combobox", { name: "แพ็กเกจ / คูปอง", exact: true }).selectOption("content:5");
-          await page.getByRole("button", { name: "บันทึกการขาย 1,500.00 ฿", exact: true }).click();
+          await page.getByRole("combobox", { name: "รายการ", exact: true }).selectOption("content:5");
+          // A membership: the agreement first (ID card and address required), then the sale.
+          await page.getByRole("button", { name: "กรอกสัญญาแล้วรับชำระ 1,500.00 ฿", exact: true }).click();
+          const counterContract = page.locator(".contract-modal .contract-form");
+          await counterContract.waitFor();
+          assert.equal(await counterContract.getByLabel("ชื่อ-นามสกุล", { exact: true }).inputValue(), "สมาชิกทดสอบ", "the form starts with the member's name");
+          await counterContract.getByLabel("เลขบัตรประชาชน / พาสปอร์ต", { exact: true }).fill("1100100100100");
+          await counterContract.getByLabel("ที่อยู่", { exact: true }).fill("99 ถนนทดสอบ กรุงเทพฯ 10000");
+          await acceptContract(page, `${outDir}/counter-contract-1440.png`, "ยอมรับและรับชำระ 1,500.00 ฿");
           const saleConfirm = page.getByRole("alertdialog", { name: "ยืนยันการขาย?" });
           await saleConfirm.waitFor();
-          assert.match(await saleConfirm.innerText(), /PPA-TEST[\s\S]*Fitness 1 เดือน[\s\S]*1,500\.00 ฿[\s\S]*เงินสด/);
+          assert.match(await saleConfirm.innerText(), /PPA-TEST[\s\S]*Fitness 1 เดือน[\s\S]*1,500\.00 ฿[\s\S]*เงินสด[\s\S]*GYM-000601/);
           await saleConfirm.getByRole("button", { name: "บันทึกการขาย 1,500.00 ฿", exact: true }).click();
           await page.locator(".member-sale .admin-notice.success").filter({ hasText: "PAY-SALE-UI" }).waitFor();
           assert.equal(saleRequests.length, 1);
+          assert.equal(saleRequests[0].contractId, 601, "the sale carries the agreement");
+          assert.deepEqual({ kind: contractRequests.at(-1).kind, userId: contractRequests.at(-1).userId, idCard: contractRequests.at(-1).details.idCard }, { kind: "membership", userId: 1, idCard: "1100100100100" });
+          assert.equal(await page.locator(".member-sale-links a").filter({ hasText: "พิมพ์สัญญาให้ลูกค้าเซ็น" }).getAttribute("href"), "/AdminConsole/contract/601");
           assert.deepEqual(nativeDialogs, [], "no browser confirm box");
         }
         await page.getByText("ประวัติเพิ่ม–ลดเครดิต", { exact: true }).waitFor();
         await page.getByRole("button", { name: "ปิด", exact: true }).click();
       }
       if (tab === "dashboard") {
+        if ([390, 1440].includes(viewport.width)) {
+          await page.locator(".dash-panel").first().waitFor();
+          await page.screenshot({ path: `${outDir}/admin-dashboard-${viewport.width}.png`, fullPage: true });
+          const trend = page.locator('section[aria-labelledby="dash-trend-title"]');
+          await trend.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: `${outDir}/admin-dashboard-trend-${viewport.width}.png` });
+        }
         assert.equal(await page.locator(".dash-action").filter({ hasText: "รอชำระ ยังไม่ส่งสลิป" }).locator("strong").innerText(), "1", "action list counts the waiting payment");
         assert.equal(await page.locator(".dash-chart-bars button").count(), 30, "30 days of sales");
         assert.equal(await page.locator(".dash-slot").count(), 6, "today's court schedule");
@@ -1092,7 +1221,14 @@ try {
           await bookingDialog.getByRole("button", { name: "ชำระตอนนี้", exact: true }).click();
           await bookingDialog.getByRole("combobox", { name: "ช่องทางชำระ", exact: true }).selectOption("cash");
           await page.screenshot({ path: `${outDir}/calendar-booking-dialog-1440.png` });
+          const bookingsBefore = calendarRequests.bookings.length;
           await bookingDialog.getByRole("button", { name: /^บันทึกและรับชำระ/ }).click();
+          // 5.1: adding asks first, with what will be booked and charged.
+          const bookingConfirm = page.getByRole("alertdialog", { name: "ยืนยันการจองสนาม?" });
+          await bookingConfirm.waitFor();
+          assert.match(await bookingConfirm.innerText(), /คุณทดสอบ[\s\S]*Court A[\s\S]*10:00–11:00[\s\S]*4 สัปดาห์[\s\S]*เงินสด/);
+          assert.equal(calendarRequests.bookings.length, bookingsBefore, "nothing is booked before the confirmation");
+          await bookingConfirm.getByRole("button", { name: /^บันทึกและรับชำระ/ }).click();
           await page.getByText(/จองแล้ว 4 รายการ/).waitFor();
           const sent = calendarRequests.bookings.at(-1);
           assert.match(sent.requestId, /^[A-Za-z0-9-]{8,64}$/);
@@ -1105,6 +1241,10 @@ try {
           await blockDialog.getByRole("combobox", { name: "ถึง", exact: true }).selectOption("21:00");
           await blockDialog.getByLabel("เหตุผล", { exact: true }).fill("จัดแข่งขัน");
           await blockDialog.getByRole("button", { name: "บันทึกการบล็อก", exact: true }).click();
+          const blockConfirm = page.getByRole("alertdialog", { name: "บล็อกสนามช่วงนี้?" });
+          await blockConfirm.waitFor();
+          assert.match(await blockConfirm.innerText(), /19:00–21:00[\s\S]*จัดแข่งขัน/);
+          await blockConfirm.getByRole("button", { name: "บันทึกการบล็อก", exact: true }).click();
           await page.getByText("บล็อกสนามแล้ว", { exact: true }).waitFor();
           assert.deepEqual(calendarRequests.blocks.at(-1), { courtId: 3, date: bangkokDay(1), from: "19:00", to: "21:00", reason: "จัดแข่งขัน" });
           // Check-in from the calendar asks first; going back changes nothing.
@@ -1615,7 +1755,8 @@ try {
   await page.locator(".report-card").first().waitFor();
   assert.deepEqual(await page.locator(".report-card").evaluateAll((cards) => cards.map((card) => [card.querySelector("b").textContent, card.querySelector("small").textContent])), [["40", await page.locator(".report-card small").first().textContent()], ["75%", await page.locator(".report-card small").nth(1).textContent()], ["3", "ตอนนี้"], ["6", await page.locator(".report-card small").nth(3).textContent()]]);
   assert.match(await page.locator(".report-card small").first().textContent(), /^เดือนนี้ \d/);
-  assert.match(await page.locator(".admin-report-summary article").first().innerText(), /ข้อมูล 12 รายการล่าสุด ตั้งแต่ 10 ธ\.ค\. 2569/);
+  const bookingDayText = new Date(`${bookingDay}T12:00:00+07:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+  assert.ok((await page.locator(".admin-report-summary article").first().innerText()).includes(`ข้อมูล 12 รายการล่าสุด ตั้งแต่ ${bookingDayText}`), bookingDayText);
   await page.screenshot({ path: `${outDir}/report-bookings-1440.png` });
   await page.goto(`${base}/__responsive__/admin?tab=reports&report=cashup`);
   await page.locator(".cashup-figures").waitFor();
@@ -1677,10 +1818,13 @@ try {
   member.contentItems = [...packageCatalog, ...launchContent];
   await page.goto(`${base}/__responsive__/member?screen=plans`);
   await page.locator(".plan-card-cta").click();
+  // เพิ่มเติม 9: the membership agreement first: every key point ticked, the full terms one tap away.
+  await acceptContract(page, `${outDir}/contract-form-390.png`);
+  assert.deepEqual({ kind: contractRequests.at(-1).kind, accepted: contractRequests.at(-1).accepted, idCard: contractRequests.at(-1).details.idCard, amount: contractRequests.at(-1).amount }, { kind: "membership", accepted: true, idCard: "1100100100100", amount: 19200 });
   // แก้ 6: the credit (2,000 ฿) cannot pay 19,200 ฿, so the price opens "สแกนชำระเงิน" at once.
   await page.locator(".pay-scan").waitFor();
   assert.equal(await page.locator(".pay-page").count(), 0, "no method screen");
-  assert.deepEqual(memberPayments.at(-1), { contentId: 201, method: "promptpay", requestId: memberPayments.at(-1).requestId, path: "/api/payments", paymentNo: memberPayments.at(-1).paymentNo, amount: 19200, itemName: "Fitness (12 เดือน)" });
+  assert.deepEqual(memberPayments.at(-1), { contentId: 201, contractId: 500 + contractRequests.length, method: "promptpay", requestId: memberPayments.at(-1).requestId, path: "/api/payments", paymentNo: memberPayments.at(-1).paymentNo, amount: 19200, itemName: "Fitness (12 เดือน)" });
   assert.match(await page.locator(".pay-scan").innerText(), /ยอดชำระ[\s\S]*19,200 ฿[\s\S]*Fitness \(12 เดือน\)[\s\S]*PromptPay[\s\S]*PPA Power Play Sport Club[\s\S]*QR หมดอายุใน 1[45]:\d\d/);
   assert.equal(await page.locator(".pay-qr-save").filter({ hasText: "บันทึกรูป QR" }).count(), 1, "the QR can be saved");
   await page.screenshot({ path: `${outDir}/payment-qr-390.png` });
@@ -1722,7 +1866,17 @@ try {
   // The confirmation in English and Chinese: nothing left in Thai.
   for (const [locale, title, cancel] of [["en", "Confirm payment", "Cancel"], ["zh", "确认付款", "取消"]]) {
     await page.locator(".language-switcher select").selectOption(locale);
+    // The membership agreement comes first, its form translated (the full legal text stays as signed).
     await page.goto(`${base}/__responsive__/member?screen=plans`);
+    await page.locator(".pkg-row").first().click();
+    const agreement = page.locator(".contract-form");
+    await agreement.waitFor();
+    const agreementText = await agreement.evaluate((node) => { const copy = node.cloneNode(true); copy.querySelectorAll("input, textarea, .contract-terms").forEach((field) => field.remove()); return copy.textContent; });
+    assert.doesNotMatch(agreementText.replaceAll("฿", ""), /[\u0e00-\u0e7f]/, `${locale}: the agreement form is translated`);
+    if (locale === "en") await page.screenshot({ path: `${outDir}/contract-form-en-390.png`, fullPage: true });
+    // The payment confirmation, on a day pass (no agreement needed).
+    await page.goto(`${base}/__responsive__/member?screen=plans`);
+    await page.getByRole("tab").nth(1).click();
     await page.locator(".pkg-row").first().click();
     await page.locator(".pay-option").last().click();
     const translated = page.getByRole("dialog", { name: title });

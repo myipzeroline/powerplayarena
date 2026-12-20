@@ -6,9 +6,12 @@ import { checkRateLimit, clientIp, parseJsonBody, validationErrorResponse } from
 import { findPaymentByRequest, isDuplicateEntry, requestIdPattern } from "@/lib/wallet";
 import { couponMeta } from "@/lib/class-programs";
 import { parseMeta } from "@/lib/package-presentation";
-import { activeDiscount, couponScope, priceWithDiscount } from "@/lib/promotions";
+import { activeDiscount, couponScope, dealOffer } from "@/lib/promotions";
+import { bestOffer, pricingMetadata } from "@/lib/pricing";
+import { claimStaffUse, staffDiscountFor, staffOffer, StaffDiscountError } from "@/lib/staff-discount";
 
-const schema = z.object({ couponId: z.number().int().positive(), method: z.enum(["wallet", "promptpay"]).default("wallet"), requestId: z.string().regex(requestIdPattern).optional() });
+// useStaffDiscount: the member chose to spend a staff-discount use on this pack (โปรโมชัน 7.1).
+const schema = z.object({ couponId: z.number().int().positive(), method: z.enum(["wallet", "promptpay"]).default("wallet"), requestId: z.string().regex(requestIdPattern).optional(), useStaffDiscount: z.boolean().optional() });
 
 export async function POST(req: Request) {
   const limited = checkRateLimit({ key: `coupon-buy:${await clientIp()}`, limit: 20, windowMs: 60_000 });
@@ -34,10 +37,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, ...replay, replayed: true });
     }
     const [couponRows] = await conn.execute(
-      "SELECT id, price, total_uses totalUses, validity_days validityDays, name, CAST(metadata AS CHAR) metadata FROM coupons WHERE id = ? AND active = TRUE LIMIT 1 FOR UPDATE",
+      "SELECT id, price, promo_price promoPrice, DATE_FORMAT(promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(promo_until, '%Y-%m-%d') promoUntil, total_uses totalUses, validity_days validityDays, name, CAST(metadata AS CHAR) metadata FROM coupons WHERE id = ? AND active = TRUE LIMIT 1 FOR UPDATE",
       [input.couponId],
     );
-    const coupon = (couponRows as { id: number; price: number; totalUses: number; validityDays: number; name: string; metadata?: string | null }[])[0];
+    const coupon = (couponRows as { id: number; price: number; promoPrice: number | null; promoFrom: string | null; promoUntil: string | null; totalUses: number; validityDays: number; name: string; metadata?: string | null }[])[0];
     const terms = couponMeta(coupon || {});
     if (!coupon || parseMeta(coupon.metadata).grantOnly === true) {
       await conn.rollback();
@@ -67,12 +70,16 @@ export async function POST(req: Request) {
       programService = typeof service === "string" ? service : null;
     }
     const scope = couponScope(coupon, programService);
-    const priced = priceWithDiscount(Number(coupon.price), scope, scope ? await activeDiscount(read, user.id) : null);
+    // The lowest single offer: the promotion price, the weekly deal or the staff discount (lib/pricing.ts).
+    const offers = scope ? [dealOffer(await activeDiscount(read, user.id)), input.useStaffDiscount ? staffOffer(await staffDiscountFor(read, user.id)) : null] : [];
+    const priced = bestOffer({ price: coupon.price, promoPrice: coupon.promoPrice, promoFrom: coupon.promoFrom, promoUntil: coupon.promoUntil }, scope, offers);
     const price = priced.amount;
     const paymentNo = createPublicId("PAY");
     const paid = input.method === "wallet";
+    if (priced.pricing === "staff") await claimStaffUse(conn, user.id);
+    const discount = priced.pricing === "deal" ? { deal: priced.detail?.discountDeal, percent: priced.percent, original: priced.regular } : null;
     // Snapshot the coupon terms so a later staff approval grants what the member saw.
-    const metadata = { itemName: coupon.name, itemType: "coupon", couponId: coupon.id, totalUses: Number(coupon.totalUses), validityDays: Number(coupon.validityDays), ...(priced.discount ? { discount: priced.discount } : {}) };
+    const metadata = { itemName: coupon.name, itemType: "coupon", couponId: coupon.id, totalUses: Number(coupon.totalUses), validityDays: Number(coupon.validityDays), ...pricingMetadata(priced), ...(discount ? { discount } : {}) };
     const [payment] = await conn.execute(
       "INSERT INTO payments (payment_no, user_id, method, amount, status, provider_ref, request_id, metadata, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'paid', NOW(), NULL))",
       [paymentNo, user.id, input.method, price, paid ? "paid" : "created", createPublicId("REF"), input.requestId || null, JSON.stringify(metadata), paid ? "paid" : "created"],
@@ -100,9 +107,10 @@ export async function POST(req: Request) {
       );
     }
     await conn.commit();
-    return NextResponse.json({ ok: true, paymentNo, status: input.method === "wallet" ? "paid" : "created", amount: price, ...(priced.discount ? { discount: priced.discount } : {}) });
+    return NextResponse.json({ ok: true, paymentNo, status: input.method === "wallet" ? "paid" : "created", amount: price, ...(priced.pricing !== "regular" ? { pricing: priced.pricing, regularPrice: priced.regular } : {}), ...(discount ? { discount } : {}) });
   } catch (error) {
     await conn.rollback();
+    if (error instanceof StaffDiscountError) return NextResponse.json({ code: "STAFF_DISCOUNT_USED", message: "ใช้สิทธิ์ส่วนลดพนักงานครบแล้วในปีนี้" }, { status: 409 });
     const winner = isDuplicateEntry(error) ? await findPaymentByRequest(conn, user.id, input.requestId) : null;
     if (winner) return NextResponse.json({ ok: true, ...winner, replayed: true });
     throw error;

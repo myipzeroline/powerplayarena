@@ -11,7 +11,16 @@ export type AdminIdentity = {
   id: number; username: string; displayName: string; email: string | null; phone: string | null;
   status: "active" | "suspended" | "deleted"; roleId: number; roleCode: string; roleNameTh: string; roleNameEn: string;
   createdAt: string; permissionCodes: string[];
+  // Role level (super admin 100, manager 70 …), the service areas whose payments the account sees
+  // (null = all) and the kind of staff (sales, freelance, court …).
+  roleLevel?: number; paymentScope?: unknown; staffType?: string | null;
 };
+
+// Managers and the super admin approve price changes (คูปอง 6.2) and see every payment.
+export const APPROVER_LEVEL = 70;
+export function isApprover(admin: Pick<AdminIdentity, "roleCode" | "roleLevel"> | null | undefined) {
+  return Boolean(admin && (admin.roleCode === "super_admin" || Number(admin.roleLevel || 0) >= APPROVER_LEVEL));
+}
 
 export function createAdminSessionCookie(staffId: number, passwordHash: string) {
   return signSession("admin", `${staffId}:${fingerprint(passwordHash)}`, 8 * 60 * 60);
@@ -22,9 +31,14 @@ export async function getAdminIdentity(value: string): Promise<AdminIdentity | n
   if (!subject) return null;
   const [id, version] = subject.split(":");
   if (!/^[1-9]\d*$/.test(id)) return null;
-  const rows = await query<Omit<AdminIdentity, "permissionCodes"> & { passwordHash: string }>(
-    "SELECT s.id, s.username, s.display_name displayName, s.email, s.phone, s.status, s.role_id roleId, s.password_hash passwordHash, s.created_at createdAt, r.code roleCode, r.name_th roleNameTh, r.name_en roleNameEn FROM admin_staff s JOIN admin_roles r ON r.id = s.role_id WHERE s.id = ? AND s.status = 'active' LIMIT 1", [id],
+  const select = (extra: string) => query<Omit<AdminIdentity, "permissionCodes"> & { passwordHash: string }>(
+    `SELECT s.id, s.username, s.display_name displayName, s.email, s.phone, s.status, s.role_id roleId, s.password_hash passwordHash, s.created_at createdAt, r.code roleCode, r.name_th roleNameTh, r.name_en roleNameEn, r.level roleLevel${extra} FROM admin_staff s JOIN admin_roles r ON r.id = s.role_id WHERE s.id = ? AND s.status = 'active' LIMIT 1`, [id],
   );
+  // The payment scope and staff type columns arrive with db:init; until then staff still sign in.
+  const rows = await select(", s.payment_scope paymentScope, s.staff_type staffType").catch((error: { code?: string }) => {
+    if (error?.code === "ER_BAD_FIELD_ERROR") return select("");
+    throw error;
+  });
   const row = rows[0];
   if (!row || fingerprint(row.passwordHash) !== version) return null;
   const permissions = await query<{ code: string }>("SELECT p.code FROM admin_permissions p JOIN admin_role_permissions rp ON rp.permission_id = p.id WHERE rp.role_id = ?", [row.roleId]);

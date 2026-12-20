@@ -3,12 +3,12 @@ import { useEffect, useState } from "react";
 import { Empty, LoadingNote, money, Top } from "@/components/member-ui";
 import { SectionLabel, SlotGrid, TabBar, WeekStrip, weekdayName, type GridSlot } from "@/components/member-schedule";
 import type { Coupon, Membership, Trainer } from "@/components/member-types";
-import { PriceTag, validityText } from "@/components/member-packages";
+import { PriceTag, StaffDiscountSwitch, validityText, type MemberDiscount, type StaffToggle } from "@/components/member-packages";
 import { bangkokToday } from "@/lib/court-availability";
 import { clockOf, couponMeta, instructorCards, minutesOf, packsForProgram, timesOn, type ClassProgram } from "@/lib/class-programs";
 import { t } from "@/lib/i18n";
 import { parseMeta, perUnit } from "@/lib/package-presentation";
-import { discounted, type ActiveDiscount } from "@/lib/promotions";
+import { shownPrice, type PercentOffer } from "@/lib/pricing";
 
 // แก้ 8-11: HYROX (Simulation · Series · Class), Pilates (Private: 1/1 All · 1/1 Reformer · Duo 1:2 ·
 // Rent Room, and Group Class), Airfit (Private 1:1 / 1:2 and Class) and the free Service Classes.
@@ -85,7 +85,8 @@ type Props = {
   trainers: Trainer[];
   memberships: Membership[];
   activeMember: boolean;
-  discount?: ActiveDiscount | null;
+  discount?: MemberDiscount | null;
+  staffToggle?: StaffToggle | null;
   now: number;
   busy: boolean;
   revision: number;
@@ -185,7 +186,7 @@ export function ClassServiceScreen(props: Props) {
       {activeTab === "series" && seriesPrograms.length ? (
         <>
           <section className="class-hero series">
-            <b>🔥 HYROX SERIES</b>
+            <b>🔥 CROSSFIT SERIES</b>
             <small>{t(seriesPrograms[0].body) || t("Private Zone + Online Program")} · {t("เลือกแพ็กเกจก่อน แล้วเลือกวันเริ่มโปรแกรม")}</small>
           </section>
           <div className="pack-list" role="radiogroup" aria-label={t("แพ็กเกจ")}>
@@ -260,17 +261,21 @@ export function ClassServiceScreen(props: Props) {
                   <strong>{covered ? "∞" : balance}</strong>
                 </div>
                 <SectionLabel>{t("แพ็กเกจคูปอง")}</SectionLabel>
+                {props.staffToggle && props.staffToggle.scope.includes(program.service) ? <StaffDiscountSwitch toggle={props.staffToggle} /> : null}
                 <div className="pack-list">
                   {packs.map((coupon) => {
                     const meta = couponMeta(coupon);
                     const uses = Number(coupon.totalUses || 0);
-                    const original = Number(coupon.price || 0);
-                    const price = packDiscount ? discounted(original, packDiscount.percent) : original;
+                    // The price checkout charges (lib/pricing.ts): the lowest of today's price (a promotion) and
+                    // the member's discount on the regular price, never both.
+                    const offer: PercentOffer | null = packDiscount ? { pricing: packDiscount.staff ? "staff" : "deal", percent: packDiscount.percent, scope: packDiscount.scope } : null;
+                    const shown = shownPrice({ price: coupon.price, regularPrice: coupon.regularPrice }, program.service, offer ? [offer] : []);
+                    const price = shown.price;
                     const sub = [meta.note ? t(meta.note) : "", uses > 1 ? t("ใช้งานได้ {{value0}}", { value0: validityText(coupon.validityDays) }) : "", uses > 2 ? t("เฉลี่ย {{value0}} ฿/ครั้ง", { value0: money(perUnit(price, uses)) }) : "", meta.badge ? t(meta.badge) : ""].filter(Boolean).join(" · ");
                     return (
                       <button type="button" key={coupon.id} className="pkg-row" onClick={() => props.onBuyCoupon(coupon, price)} aria-label={t("ซื้อ {{value0}}", { value0: t(coupon.name) })}>
                         <span><b>{meta.label ? t(meta.label) : t(coupon.name)}</b>{sub ? <small>{sub}</small> : null}</span>
-                        <PriceTag price={price} original={packDiscount ? original : undefined} />
+                        <PriceTag price={price} original={shown.original} />
                       </button>
                     );
                   })}

@@ -28,8 +28,11 @@ const cancelSchema = z.object({
   reason: z.string().trim().max(255).optional().or(z.literal("")),
 });
 
-type SportRow = { id: number; baseRate: number; nightRate?: number | null; nightFrom?: number | null; openHour?: number | null; closeHour?: number | null; name: string; icon?: string; requiresBooking: number | boolean };
-type CourtRow = { id: number; name: string; capacity: number; hourlyRate?: number | null; nightRate?: number | null; zone?: string | null; kind?: string | null; sharedSpace?: string | null };
+type Promo = { promoRate?: number | null; promoNightRate?: number | null; promoFrom?: string | null; promoUntil?: string | null };
+type SportRow = { id: number; baseRate: number; nightRate?: number | null; nightFrom?: number | null; openHour?: number | null; closeHour?: number | null; name: string; icon?: string; requiresBooking: number | boolean } & Promo;
+type CourtRow = { id: number; name: string; capacity: number; hourlyRate?: number | null; nightRate?: number | null; zone?: string | null; kind?: string | null; sharedSpace?: string | null } & Promo;
+// Members book public courts only (counter-only courts are booked at the counter calendar).
+const courtColumns = "id, name, capacity, hourly_rate hourlyRate, night_rate nightRate, zone, court_kind kind, shared_space sharedSpace, promo_rate promoRate, promo_night_rate promoNightRate, DATE_FORMAT(promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(promo_until, '%Y-%m-%d') promoUntil";
 
 function hour(value: unknown, fallback: number) {
   const number = Number(value);
@@ -53,11 +56,13 @@ export async function POST(req: Request) {
   }
   await expirePendingBookings();
   const sports = await query<SportRow>(
-    "SELECT id, base_rate baseRate, night_rate nightRate, night_from nightFrom, open_hour openHour, close_hour closeHour, name_th name, icon, requires_booking requiresBooking FROM sports WHERE slug = ? AND active = TRUE LIMIT 1",
+    "SELECT id, base_rate baseRate, night_rate nightRate, night_from nightFrom, open_hour openHour, close_hour closeHour, name_th name, icon, requires_booking requiresBooking, promo_rate promoRate, promo_night_rate promoNightRate, DATE_FORMAT(promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(promo_until, '%Y-%m-%d') promoUntil FROM sports WHERE slug = ? AND active = TRUE LIMIT 1",
     [input.sportSlug],
   );
   const sport = sports[0];
   if (!sport) return NextResponse.json({ message: "ไม่พบกีฬา" }, { status: 404 });
+  // Pilates and Airfit (and the gym and pool) are not court bookings: they are booked on their class pages.
+  if (!Number(sport.requiresBooking)) return NextResponse.json({ message: "บริการนี้จองผ่านหน้าคลาส ไม่ใช่การจองสนาม" }, { status: 400 });
   if (isPastSlot(input.date, input.time)) return NextResponse.json({ message: "ไม่สามารถจองเวลาย้อนหลังได้" }, { status: 400 });
 
   const range = buildSlotRange(input.date, input.time, input.durationHours);
@@ -69,8 +74,8 @@ export async function POST(req: Request) {
   // Courts the member may get: the chosen court, or every court of the chosen zone / kind (first free wins).
   const candidates = sport.requiresBooking ? await query<CourtRow>(
     input.courtId
-      ? "SELECT id, name, capacity, hourly_rate hourlyRate, night_rate nightRate, zone, court_kind kind, shared_space sharedSpace FROM courts WHERE id = ? AND sport_id = ? AND status = 'available' LIMIT 1"
-      : "SELECT id, name, capacity, hourly_rate hourlyRate, night_rate nightRate, zone, court_kind kind, shared_space sharedSpace FROM courts WHERE sport_id = ? AND status = 'available' ORDER BY sort_order, id",
+      ? `SELECT ${courtColumns} FROM courts WHERE id = ? AND sport_id = ? AND status = 'available' AND is_public = TRUE LIMIT 1`
+      : `SELECT ${courtColumns} FROM courts WHERE sport_id = ? AND status = 'available' AND is_public = TRUE ORDER BY sort_order, id`,
     input.courtId ? [input.courtId, sport.id] : [sport.id],
   ) : [];
   const matching = input.courtId ? candidates : candidates.filter((court) => (!input.zone || (court.zone || "") === input.zone) && (!input.courtKind || (court.kind || "") === input.courtKind));
@@ -89,12 +94,12 @@ export async function POST(req: Request) {
   try {
     await conn.beginTransaction();
     let court: CourtRow | null = null;
-    let amount = rateForSlot(rateCard(sport), input.time, input.durationHours);
+    let amount = rateForSlot(rateCard(sport, null, input.date), input.time, input.durationHours);
     if (candidateIds.length) {
       // One statement locks the candidates (only while still bookable) and every court sharing their
       // floor, in id order, so two bookings of the same space never deadlock.
       const [lockedRows] = await conn.execute(
-        `SELECT id, capacity, hourly_rate hourlyRate, night_rate nightRate FROM courts WHERE id IN (${placeholders(allLinked.length)}) AND (id NOT IN (${placeholders(candidateIds.length)}) OR (sport_id = ? AND status = 'available')) ORDER BY id FOR UPDATE`,
+        `SELECT id, capacity, hourly_rate hourlyRate, night_rate nightRate FROM courts WHERE id IN (${placeholders(allLinked.length)}) AND (id NOT IN (${placeholders(candidateIds.length)}) OR (sport_id = ? AND status = 'available' AND is_public = TRUE)) ORDER BY id FOR UPDATE`,
         [...allLinked, ...candidateIds, sport.id],
       );
       const locked = lockedRows as { id: number; capacity: number; hourlyRate: number | null; nightRate?: number | null }[];
@@ -115,7 +120,8 @@ export async function POST(req: Request) {
         if (conflict) return NextResponse.json({ message: conflict === "blocked" && matching.length === 1 ? "ช่วงเวลานี้ไม่เปิดให้จอง" : "ช่วงเวลานี้ถูกจองแล้ว" }, { status: 409 });
         return NextResponse.json({ message: "สนามหรือช่วงเวลานี้ไม่พร้อมให้จอง กรุณาเลือกใหม่" }, { status: 409 });
       }
-      amount = rateForSlot(rateCard(sport, court), input.time, input.durationHours);
+      // Promotion rates (ระบบจอง 2.6) of the booked day; the court row read above carries them.
+      amount = rateForSlot(rateCard(sport, court, input.date), input.time, input.durationHours);
     }
     const autoAssigned = Boolean(court && !input.courtId);
     const place = court ? (court.kind && court.zone ? `${court.zone} · ${court.name}` : court.name) : "";

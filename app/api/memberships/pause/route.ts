@@ -36,7 +36,7 @@ export async function POST(req: Request) {
   if (!option) return NextResponse.json({ message: "ยังไม่เปิดให้ขอพักการใช้งานแพ็กเกจ" }, { status: 404 });
 
   const today = bangkokToday();
-  const request = { userId: user.id, membershipId: input.membershipId, startDate: input.startDate, days: input.days, today, maxDays: option.maxDays };
+  const request = { userId: user.id, membershipId: input.membershipId, startDate: input.startDate, days: input.days, today, maxDays: option.maxDays, leadDays: option.leadDays };
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -49,7 +49,8 @@ export async function POST(req: Request) {
     await assertNoPendingRequest(conn, { userId: user.id, itemType: "membership_pause", refKey: "membershipId", refId: input.membershipId });
     const paid = input.method === "wallet";
     const itemName = `${option.title} ${input.days} วัน`;
-    const metadata = { itemType: "membership_pause", itemName, contentId: option.contentId, membershipId: input.membershipId, startDate: input.startDate, days: input.days };
+    // A pause on promotion says so, for the report of what promotions gave away (รายงาน 8).
+    const metadata = { itemType: "membership_pause", itemName, contentId: option.contentId, membershipId: input.membershipId, startDate: input.startDate, days: input.days, ...(option.price < option.regularPrice ? { pricing: "promotion", regularPrice: option.regularPrice } : {}) };
     const { paymentId, paymentNo } = await createPaymentRow(conn, { userId: user.id, method: input.method, amount: option.price, paid, metadata, requestId: input.requestId });
     if (paid) {
       if (!(await debitWallet(conn, { userId: user.id, amount: option.price, note: itemName, paymentId }))) {

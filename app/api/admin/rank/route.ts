@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { adminSessionCookieName, assertAdminRequest, getAdminIdentity } from "@/lib/admin-auth";
+import { adminSessionCookieName, assertAdminRequest, getAdminIdentity, isApprover } from "@/lib/admin-auth";
 import { isCalendarDate, nextDay } from "@/lib/court-blocks";
 import { bangkokToday } from "@/lib/court-availability";
 import { takenBookingAs } from "@/lib/court-schedule";
@@ -89,6 +89,11 @@ async function saveRoom(request: NextRequest, method: "POST" | "PUT") {
   if (input.courtId) {
     const [court] = await query<{ id: number }>("SELECT id FROM courts WHERE id = ? AND sport_id = ? LIMIT 1", [input.courtId, input.sportId]);
     if (!court) return json({ message: "สนามต้องเป็นของกีฬาเดียวกับห้อง" }, 400);
+  }
+  // คูปอง 6.2: the price players already know is changed by a manager.
+  if (method === "PUT" && !isApprover(admin)) {
+    const [room] = await query<{ price: number | string }>("SELECT price FROM rank_rooms WHERE id = ? LIMIT 1", [input.id]);
+    if (room && Number(room.price) !== Number(input.price)) return json({ message: "การแก้ราคาห้อง Buffet Rank ต้องให้ผู้จัดการทำ" }, 403);
   }
   const values = [input.sportId, input.slug, input.title, input.levelName || null, input.icon, input.kind, input.teamSize, input.courtId, input.price, input.capacity, input.minPlayers, input.slots.replace(/\s+/g, ""), input.weekdays, input.rules || null, input.prize || null, input.prizeCoins || null, input.matchMinutes, input.closeMinutes, input.active, input.sortOrder];
   try {

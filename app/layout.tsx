@@ -21,9 +21,19 @@ const notoSansThai = Noto_Sans_Thai({
   display: "swap",
 });
 
+// The member app runs inside LINE. Added to an iPhone home screen from Safari it shows the PPA icon and
+// opens as a normal Safari page (not a separate web app), where "เปิดใน LINE" hands over to the LINE app.
 export const metadata: Metadata = {
   title: "PPA Power Play",
   description: "LINE LIFF booking, membership, wallet and rewards app for PPA Power Play.",
+  icons: {
+    icon: [
+      { url: "/app-icons/member-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/app-icons/member-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/app-icons/member-180.png", sizes: "180x180", type: "image/png" }],
+  },
+  appleWebApp: { capable: false, title: "PPA" },
 };
 
 export const viewport: Viewport = {

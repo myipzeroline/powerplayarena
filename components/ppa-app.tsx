@@ -17,6 +17,11 @@ import { QrPass, ScanHub, type AccessQr, type ScanTab } from "@/components/membe
 import { GUIDE_VERSION, guideSteps, isBackSwipe, MemberGuide } from "@/components/member-guide";
 import { sportsByUse, type LiveFeed, type LiveGame } from "@/lib/find-your-game";
 import { GymnosHub, type GymnosTarget } from "@/components/gymnos-hub";
+import { hiddenIconsFrom } from "@/lib/app-icons";
+import { ContractForm, type ContractSubmit } from "@/components/member-contract";
+import type { ContractDetails } from "@/lib/contract-terms";
+import { shownPrice, type PercentOffer } from "@/lib/pricing";
+import type { MemberDiscount, StaffToggle } from "@/components/member-packages";
 import { WalletPanel } from "@/components/member-wallet";
 import { SportScreen, type CourtBookingRequest } from "@/components/member-sport";
 import type { RankFocus, RankJoin } from "@/components/member-rank";
@@ -25,7 +30,7 @@ import { ClassServiceScreen, type ClassReserve, type ClassService, type ClassVie
 import { nextDateOn, TimetableScreen, type TimetablePick } from "@/components/member-timetable";
 import { MemberVerifyScreen, PromotionScreen } from "@/components/member-promotion";
 import { trainersFor, type ClassProgram } from "@/lib/class-programs";
-import { discounted } from "@/lib/promotions";
+import { dealOffer } from "@/lib/promotions";
 import { MemberStatusScreen, TransactionHistoryScreen } from "@/components/member-status";
 import { dateLabel } from "@/components/member-schedule";
 import type { ScreenProgram } from "@/lib/screen-programs";
@@ -52,7 +57,7 @@ type Slot = {
   status: AvailabilityStatus;
 };
 
-type PendingItem = { title: string; amount: number; back: Screen; save?: "coupon" | "topup" | "class" | "membership" | "pause" | "renewal"; couponId?: number; contentId?: number; trainerId?: number; trainerPackage?: string; itemType?: string; membershipId?: number; pauseStart?: string; pauseDays?: number; userCouponId?: number };
+type PendingItem = { title: string; amount: number; back: Screen; save?: "coupon" | "topup" | "class" | "membership" | "pause" | "renewal"; couponId?: number; contentId?: number; trainerId?: number; trainerPackage?: string; itemType?: string; membershipId?: number; pauseStart?: string; pauseDays?: number; userCouponId?: number; contractId?: number; staffDiscount?: boolean };
 type CheckoutTarget = { booking: Booking | null; item: PendingItem | null };
 
 type TabIcon = "home" | "trainer" | "scan" | "history" | "profile";
@@ -79,7 +84,7 @@ function initialScreenFromUrl(): Screen {
 
 
 const serviceShortcuts: { icon: string; title: string; text: string; screen: Screen }[] = [
-  { icon: "🏋️", title: "Gymnos Hub", text: "Fitness · Swim · HYROX · Pilates · Airfit · Promotion", screen: "gymnos" },
+  { icon: "🏋️", title: "Gymnos Hub", text: "Fitness · Swim · CrossFit · Pilates · Airfit · Promotion", screen: "gymnos" },
   { icon: "🏊", title: "Swim Pack", text: "สระและแพ็กเกจ", screen: "swim" },
   { icon: "🤸", title: "Pilates", text: "Private / Group", screen: "pilates" },
   { icon: "🎁", title: "Promotion", text: "ดีลสมาชิก", screen: "promotion" },
@@ -183,6 +188,8 @@ function MemberApp() {
   const [pendingBooking, setPendingBooking] = useState<Booking | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
+  const [contractStep, setContractStep] = useState<{ kind: "membership" | "trainer"; item: PendingItem; initial: Partial<ContractDetails> | null; loaded?: boolean } | null>(null);
+  const [contractError, setContractError] = useState("");
   const [planTab, setPlanTab] = useState<PlanTab>("monthly");
   const [plansReturn, setPlansReturn] = useState<Screen>("home");
   const [renewFocus, setRenewFocus] = useState<{ sub: RenewTab; couponId?: number } | undefined>(undefined);
@@ -233,6 +240,8 @@ function MemberApp() {
   // Swim page tab (แก้ 7), and the Member package waiting for the member number and OTP (แก้ 12).
   const [swimTab, setSwimTab] = useState<PlanTab>("package");
   const [memberBuy, setMemberBuy] = useState<ContentItem | null>(null);
+  // โปรโมชัน 7.1: the member's choice to use a staff-discount use on the next purchase (off by default).
+  const [staffOn, setStaffOn] = useState(false);
 
   const requireLine = process.env.NEXT_PUBLIC_REQUIRE_LINE === "true" || process.env.NODE_ENV === "production";
   // Startup steps that use the latest state without restarting the effects below.
@@ -758,7 +767,7 @@ function MemberApp() {
       } else if (pendingItem?.save === "coupon" && pendingItem.couponId) {
         const couponPayment = await api<{ status?: string; paymentNo?: string }>("/api/coupons/buy", {
           method: "POST",
-          body: JSON.stringify({ couponId: pendingItem.couponId, method, requestId }),
+          body: JSON.stringify({ couponId: pendingItem.couponId, method, requestId, ...(pendingItem.staffDiscount ? { useStaffDiscount: true } : {}) }),
         });
         nextPaymentStatus = couponPayment.status === "created" ? "created" : "paid";
         createdPaymentNo = couponPayment.paymentNo || "";
@@ -780,11 +789,13 @@ function MemberApp() {
       } else if (pendingItem) {
         const payment = await api<{ status?: string; paymentNo?: string }>("/api/payments", {
           method: "POST",
-          body: JSON.stringify({ contentId: pendingItem.contentId, trainerId: pendingItem.trainerId, trainerPackage: pendingItem.trainerPackage, method, requestId }),
+          body: JSON.stringify({ contentId: pendingItem.contentId, trainerId: pendingItem.trainerId, trainerPackage: pendingItem.trainerPackage, method, requestId, ...(pendingItem.contractId ? { contractId: pendingItem.contractId } : {}), ...(pendingItem.staffDiscount ? { useStaffDiscount: true } : {}) }),
         });
         nextPaymentStatus = payment.status === "created" ? "created" : "paid";
         createdPaymentNo = payment.paymentNo || "";
       }
+      // A staff-discount use is for this one purchase: the next one asks again.
+      if (pendingItem?.staffDiscount) setStaffOn(false);
       await refresh();
       if (pendingItem?.save === "coupon") await loadCoupons();
       setLastPaymentStatus(nextPaymentStatus);
@@ -844,10 +855,28 @@ function MemberApp() {
     void pay("promptpay", target, requestId);
   }
 
-  // The weekly discount the member claimed (Promotion), as checkout charges it.
-  function priceAfterDeal(price: number, scope: string | null) {
-    const deal = data?.weeklyDiscount;
-    return deal && scope && deal.scope.includes(scope) ? discounted(price, deal.percent) : price;
+  // The percent-off offers this member holds: the weekly deal they claimed, and their staff discount once
+  // they chose to use it on this purchase (โปรโมชัน 7.1: 3 uses a year, never spent without asking).
+  const staffAvailable = Boolean(data?.staffDiscount && data.staffDiscount.usesLeft > 0);
+  const memberOffers: PercentOffer[] = [
+    dealOffer(data?.weeklyDiscount ?? null),
+    staffOn && data?.staffDiscount && staffAvailable ? { pricing: "staff" as const, percent: data.staffDiscount.percent, scope: data.staffDiscount.scope } : null,
+  ].filter((offer): offer is PercentOffer => Boolean(offer));
+  const staffAsDiscount: MemberDiscount | null = staffOn && data?.staffDiscount && staffAvailable
+    ? { slug: "staff-discount", title: data.staffDiscount.title, percent: data.staffDiscount.percent, scope: data.staffDiscount.scope, until: `${new Date(Date.now() + 7 * 3_600_000).getUTCFullYear()}-12-31`, staff: { usesLeft: data.staffDiscount.usesLeft, usesPerYear: data.staffDiscount.usesPerYear } }
+    : null;
+  // A page shows the discount checkout will take for its service: the larger of those that cover it.
+  const discountFor = (scope: string): MemberDiscount | null => {
+    const covering = [data?.weeklyDiscount ?? null, staffAsDiscount].filter((item): item is MemberDiscount => Boolean(item && item.scope.includes(scope)));
+    return covering.sort((a, b) => b.percent - a.percent)[0] ?? null;
+  };
+  const staffToggle: StaffToggle | null = data?.staffDiscount && staffAvailable
+    ? { percent: data.staffDiscount.percent, usesLeft: data.staffDiscount.usesLeft, usesPerYear: data.staffDiscount.usesPerYear, scope: data.staffDiscount.scope, on: staffOn, onToggle: () => setStaffOn((value) => !value) }
+    : null;
+  // As checkout charges it: the lowest of the promotion price, the weekly deal the member claimed and their
+  // staff discount, on the regular price (lib/pricing.ts; offers never stack).
+  function priceAfterDeal(price: number, scope: string | null, regularPrice?: number | null) {
+    return shownPrice({ price, regularPrice: regularPrice ?? null }, scope, memberOffers).price;
   }
 
   // Payment: item, amount and method before money moves (wallet) or a PromptPay request is made.
@@ -920,7 +949,7 @@ function MemberApp() {
   function buyCoupon(coupon: Coupon, back: Screen = "coupon", price?: number) {
     const meta = parseMeta(coupon.metadata);
     const scope = meta.tab === "coupon" ? (typeof meta.page === "string" && meta.page ? meta.page : "fitness") : null;
-    startCheckout({ item: { title: coupon.name, amount: price ?? priceAfterDeal(Number(coupon.price || 0), scope), back, save: "coupon", couponId: coupon.id } });
+    startCheckout({ item: { title: coupon.name, amount: price ?? priceAfterDeal(Number(coupon.price || 0), scope, coupon.regularPrice), back, save: "coupon", couponId: coupon.id, ...(staffOn ? { staffDiscount: true } : {}) } });
   }
 
   function openPlans(tab: PlanTab = "monthly", from: Screen = screen) {
@@ -974,7 +1003,40 @@ function MemberApp() {
     const membership = item.contentType === "membership_plan";
     const meta = parseMeta(item.metadata);
     const scope = meta.memberOnly === true ? null : typeof meta.page === "string" && meta.page ? meta.page : "fitness";
-    startCheckout({ item: { contentId: item.id, title: item.title, amount: priceAfterDeal(Number(item.price), scope), back, save: membership ? "membership" : "class", itemType: membership ? "membership" : item.contentType } });
+    const next: PendingItem = { contentId: item.id, title: item.title, amount: priceAfterDeal(Number(item.price), scope, item.regularPrice), back, save: membership ? "membership" : "class", itemType: membership ? "membership" : item.contentType, ...(staffOn ? { staffDiscount: true } : {}) };
+    // เพิ่มเติม 9: a membership is paid after its agreement is filled in and accepted.
+    if (membership) return void openContract("membership", next);
+    startCheckout({ item: next });
+  }
+
+  // The agreement before paying (สัญญาสมัครสมาชิก / สัญญาผู้ฝึกสอนส่วนบุคคล): the form starts with what the
+  // member wrote last time; accepting it keeps it on the server and goes on to the payment with its id.
+  async function openContract(kind: "membership" | "trainer", item: PendingItem) {
+    if (busy) return;
+    setContractError("");
+    setContractStep({ kind, item, initial: null });
+    try {
+      const last = await api<{ details: Partial<ContractDetails> | null; profile: { displayName: string; phone: string | null } | null }>(`/api/contracts?kind=${kind}`);
+      setContractStep((current) => (current && current.item === item ? { ...current, initial: last.details || { fullName: last.profile?.displayName || "", phone: last.profile?.phone || "" }, loaded: true } : current));
+    } catch {
+      setContractStep((current) => (current && current.item === item ? { ...current, loaded: true } : current));
+    }
+  }
+
+  async function acceptContract(value: ContractSubmit) {
+    if (!contractStep || busy) return;
+    setBusy(true);
+    setContractError("");
+    try {
+      const created = await api<{ id: number }>("/api/contracts", { method: "POST", body: JSON.stringify({ kind: contractStep.kind, itemName: contractStep.item.title, amount: contractStep.item.amount, accepted: true, details: value.details }) });
+      const item = { ...contractStep.item, contractId: created.id };
+      setContractStep(null);
+      setBusy(false);
+      startCheckout({ item });
+    } catch (error) {
+      setContractError((error as Error).message);
+      setBusy(false);
+    }
   }
 
   function requestPause(input: { membershipId: number; startDate: string; days: number; option: ContentItem }) {
@@ -1161,7 +1223,11 @@ function MemberApp() {
   const otherCoupons = couponStore.filter((coupon) => parseMeta(coupon.metadata).tab !== "coupon");
   const selectedTrainerSchedule = selectedTrainer ? trainerSchedule(selectedTrainer) : [];
   // Quick Booking: the sports this member books most often first (as the guide says).
-  const quickSports = sportsByUse(data.sports.filter((sport) => sport.requiresBooking), data.bookings);
+  // Icons switched off in the back office (เปิด/ปิดไอคอน) while a service is not running.
+  const hiddenIcons = hiddenIconsFrom(data.contentItems);
+  const shownSports = data.sports.filter((sport) => !hiddenIcons.has(`sport:${sport.slug}`));
+  const shownShortcuts = serviceShortcuts.filter((item) => !hiddenIcons.has(`svc:${item.screen}`));
+  const quickSports = sportsByUse(shownSports.filter((sport) => sport.requiresBooking), data.bookings);
   const guide = guideSteps((liveFeed?.sports || []).map((sport) => t(sport.name)));
   // สแกน opens on เมมเบอร์ when the member has a package or pass in force, else on คูปอง when they have one.
   const hasMemberRight = Boolean(activeMembership) || data.entitlements.some((right) => right.entitlementType === "time_pass");
@@ -1225,9 +1291,9 @@ function MemberApp() {
               {!data.sports.length && <Empty text={t("ยังไม่มีบริการเปิดให้จอง")} />}
 
               <div className="sec-head"><strong>{t("กีฬา & บริการ")}</strong></div>
-              <button className="gymnos-banner" onClick={() => go("gymnos")}><div><strong>GYMNOS</strong><small>{t("Fitness · Swim · HYROX · Pilates · Airfit · Promotion")}</small></div><span aria-hidden="true">›</span></button>
+              <button className="gymnos-banner" onClick={() => go("gymnos")}><div><strong>GYMNOS</strong><small>{t("Fitness · Swim · CrossFit · Pilates · Airfit · Promotion")}</small></div><span aria-hidden="true">›</span></button>
               <div className="svc-grid">
-                {data.sports.slice(0, 8).map((sport) => <button key={sport.slug} onClick={() => pickSport(sport)}><span aria-hidden="true">{sport.icon}</span><div><strong>{t(sport.name)}</strong><small>{t(sport.description)}</small></div></button>)}
+                {shownSports.slice(0, 8).map((sport) => <button key={sport.slug} onClick={() => pickSport(sport)}><span aria-hidden="true">{sport.icon}</span><div><strong>{t(sport.name)}</strong><small>{t(sport.description)}</small></div></button>)}
               </div>
 
               <div className="sec-head"><strong>{t("Statistics")}</strong></div>
@@ -1240,7 +1306,7 @@ function MemberApp() {
               <div className="sec-head"><strong>{t("การจองครั้งถัดไป")}</strong><button className="home-text-action" onClick={() => go("mybooking")}>{t("ดูทั้งหมด")}</button></div>
               {upcomingBookings[0] ? <BookingRow now={now} booking={upcomingBookings[0]} onClick={() => openBookingQr(upcomingBookings[0])} /> : <Empty text={t("ยังไม่มีนัดหมายที่กำลังจะมาถึง")} />}
               <div className="sec-head"><strong>{t("บริการเพิ่มเติม")}</strong><button className="club-icon-button" title={t("การแจ้งเตือน")} aria-label={t("การแจ้งเตือน {{value0}} รายการใหม่", { value0: unreadCount })} onClick={() => go("notifications")}><Bell size={20} aria-hidden="true" /></button></div>
-              <div className="svc-grid">{serviceShortcuts.map((item) => <button key={item.screen} onClick={() => go(item.screen)}><span aria-hidden="true">{item.icon}</span><div><strong>{t(item.title)}</strong><small>{t(item.text)}</small></div></button>)}</div>
+              <div className="svc-grid">{shownShortcuts.map((item) => <button key={item.screen} onClick={() => go(item.screen)}><span aria-hidden="true">{item.icon}</span><div><strong>{t(item.title)}</strong><small>{t(item.text)}</small></div></button>)}</div>
             </div>
           )}
 
@@ -1248,19 +1314,19 @@ function MemberApp() {
             <div className="page">
               <Top title={t("เลือกกีฬา")} onBack={() => go("home")} />
               <div className="prototype-list">
-                {data.sports.map((sport) => (
+                {shownSports.map((sport) => (
                   <SportRow
                     key={sport.slug}
                     icon={sport.icon}
                     title={t(sport.name)}
-                    text={`${t(sport.description)}${sport.requiresBooking ? t(" · เริ่ม {{value0}} ฿/ชม.", { value0: money(sport.baseRate) }) : t(" · ใช้ได้ทันที")}`}
+                    text={`${t(sport.description)}${sport.requiresBooking ? t(" · เริ่ม {{value0}} ฿/ชม.", { value0: money(sport.baseRate) }) : sport.slug === "pilates" || sport.slug === "airfit" ? t(" · จองผ่านหน้าคลาส") : t(" · ใช้ได้ทันที")}`}
                     onClick={() => pickSport(sport)}
                   />
                 ))}
               </div>
               <SectionTitle title={t("คลาสและบริการเสริม")} />
               <div className="prototype-list">
-                {serviceShortcuts.slice(0, 6).map((item) => (
+                {shownShortcuts.slice(0, 6).map((item) => (
                   <SportRow key={item.title} icon={item.icon} title={t(item.title)} text={t(item.text)} onClick={() => go(item.screen)} />
                 ))}
               </div>
@@ -1378,7 +1444,7 @@ function MemberApp() {
             </div>
           )}
 
-          {screen === "gymnos" && <GymnosHub onBack={() => go("home")} onOpen={openFromGymnos} />}
+          {screen === "gymnos" && <GymnosHub hidden={hiddenIcons} onBack={() => go("home")} onOpen={openFromGymnos} />}
 
           {screen === "fitness" && (
             <PackagePlansScreen
@@ -1390,7 +1456,8 @@ function MemberApp() {
               data={data}
               now={now}
               busy={busy}
-              discount={data.weeklyDiscount}
+              discount={discountFor("fitness")}
+              staffToggle={staffToggle}
               onBack={() => go(hubReturn)}
               onSelectContent={(item) => selectPackage(item, "fitness")}
               onBuyCoupon={(coupon) => buyCoupon(coupon, "fitness")}
@@ -1408,7 +1475,8 @@ function MemberApp() {
               data={data}
               now={now}
               busy={busy}
-              discount={data.weeklyDiscount}
+              discount={discountFor("swim")}
+              staffToggle={staffToggle}
               onBack={() => go(hubReturn)}
               onSelectContent={(item) => selectPackage(item, "swim")}
               onBuyCoupon={(coupon) => buyCoupon(coupon, "swim")}
@@ -1422,14 +1490,15 @@ function MemberApp() {
               <ClassServiceScreen
                 key={screen}
                 service={service}
-                title={screen === "hyrox" ? "HYROX" : screen === "pilates" ? "Pilates" : screen === "airfit" ? "Airfit" : "Service Class"}
+                title={screen === "hyrox" ? "CrossFit" : screen === "pilates" ? "Pilates" : screen === "airfit" ? "Airfit" : "Service Class"}
                 icon={screen === "hyrox" ? "🔥" : screen === "pilates" ? "🤸" : screen === "airfit" ? "🪂" : "🧘"}
                 coupons={data.coupons}
                 couponStore={couponStore}
                 trainers={data.trainers}
                 memberships={data.memberships}
                 activeMember={activeMember}
-                discount={data.weeklyDiscount}
+                discount={discountFor(service)}
+                staffToggle={staffToggle}
                 now={now}
                 busy={busy}
                 revision={classRevision}
@@ -1485,7 +1554,7 @@ function MemberApp() {
                 <>
                   <h2 className="plans-subtitle">{t("คูปอง (Fitness)")}</h2>
                   <div className="share-note">{t("🤝 คูปอง 1 ใบ สามารถแชร์ให้เพื่อนได้ 1 คน")}</div>
-                  <CouponCards coupons={couponStore} discount={data.weeklyDiscount?.scope.includes("fitness") ? data.weeklyDiscount : null} onBuy={(coupon) => buyCoupon(coupon, "coupon")} />
+                  <CouponCards coupons={couponStore} discount={discountFor("fitness")} onBuy={(coupon) => buyCoupon(coupon, "coupon")} />
                   <CouponUsageInfo coupons={couponStore} renewalPrice={Number(appContent.find((item) => item.contentType === "renewal_option" && parseMeta(item.metadata).kind === "coupon_renewal")?.price) || undefined} />
                   {otherCoupons.length ? (
                     <>
@@ -1556,7 +1625,8 @@ function MemberApp() {
             <PackagePlansScreen
               variant="choose"
               tab={planTab}
-              discount={data.weeklyDiscount}
+              discount={discountFor("fitness")}
+              staffToggle={staffToggle}
               onTab={setPlanTab}
               contentItems={appContent}
               couponStore={couponStore}
@@ -1701,7 +1771,7 @@ function MemberApp() {
                               return;
                             }
                             const plan = trainerPlans(selectedTrainer)[trainerPlanIndex];
-                            startCheckout({ item: { trainerId: selectedTrainer.id, trainerPackage: plan.title, title: `PT ${selectedTrainer.name} · ${activeTrainerDay?.day || ""} ${slot.time} · ${plan.title}`, amount: plan.price, back: "trainer", save: "class", itemType: "trainer" } });
+                            void openContract("trainer", { trainerId: selectedTrainer.id, trainerPackage: plan.title, title: `PT ${selectedTrainer.name} · ${activeTrainerDay?.day || ""} ${slot.time} · ${plan.title}`, amount: plan.price, back: "trainer", save: "class", itemType: "trainer" });
                           }}
                         >
                           {slot.time}<small>{full ? t("ไม่ว่าง") : t("ว่าง")}</small>
@@ -1898,6 +1968,24 @@ function MemberApp() {
           ))}
         </nav>
         {confirmRequest && <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />}
+        {contractStep ? (
+          <AdminDialog onClose={() => { if (!busy) setContractStep(null); }}>
+            <section className="member-confirm contract-sheet-member">
+              {contractStep.loaded ? (
+                <ContractForm
+                  kind={contractStep.kind}
+                  initial={contractStep.initial}
+                  itemName={contractStep.item.title}
+                  amount={contractStep.item.amount}
+                  busy={busy}
+                  error={contractError}
+                  onSubmit={(value) => void acceptContract(value)}
+                  onCancel={() => setContractStep(null)}
+                />
+              ) : <LoadingNote text={t("กำลังโหลดข้อมูล")} />}
+            </section>
+          </AdminDialog>
+        ) : null}
         {cancelTarget && <AdminDialog onClose={() => { if (!busy) setCancelTarget(null); }}><section className="member-confirm"><h2>{t("ยกเลิกการจองนี้?")}</h2><p>{t(cancelTarget.title)}</p><small>{t("รายการที่ชำระแล้ว กรุณาติดต่อเจ้าหน้าที่เพื่อตรวจสอบเงื่อนไขการคืนเงิน")}</small><div><button className="ghost" disabled={busy} onClick={() => setCancelTarget(null)}>{t("เก็บการจองไว้")}</button><button className="danger-action" disabled={busy} onClick={() => cancelBooking(cancelTarget)}>{busy ? t("กำลังยกเลิก…") : t("ยืนยันยกเลิก")}</button></div></section></AdminDialog>}
         {tutorial > 0 && (
           <MemberGuide
@@ -2257,7 +2345,7 @@ function ManagedFeatureScreen({ items, onBack, onBuy, screen }: { items: Content
 }
 
 const defaultHomeSlides: ContentItem[] = [
-  { id: -1, contentType: "home_slide", slug: "hyrox", icon: "🏆", title: "HYROX", subtitle: "คลาสและบริการเสริม", targetScreen: "hyrox", price: 0, metadata: { tag: "PPA", tone: "event" } },
+  { id: -1, contentType: "home_slide", slug: "hyrox", icon: "🏆", title: "CrossFit", subtitle: "คลาสและบริการเสริม", targetScreen: "hyrox", price: 0, metadata: { tag: "PPA", tone: "event" } },
   { id: -2, contentType: "home_slide", slug: "promotion", icon: "🎁", title: "Promotion", subtitle: "ดีลสมาชิก", targetScreen: "promotion", price: 0, metadata: { tag: "PPA", tone: "shop" } },
   { id: -3, contentType: "home_slide", slug: "coupon", icon: "🎫", title: "Coupon", subtitle: "ซื้อและใช้คูปอง", targetScreen: "coupon", price: 0, metadata: { tag: "PPA", tone: "food" } },
   { id: -4, contentType: "home_slide", slug: "airfit", icon: "🪂", title: "Airfit", subtitle: "คลาสและบริการเสริม", targetScreen: "airfit", price: 0, metadata: { tag: "PPA", tone: "airfit" } },

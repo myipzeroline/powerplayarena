@@ -1,4 +1,6 @@
 import type mysql from "mysql2/promise";
+import type { PercentOffer } from "@/lib/pricing";
+import { staffDiscountProblem } from "@/lib/staff-discount";
 
 // Promotion (Hot Deals), part 12: weekly deals members claim in the app (app_content_items
 // content_type "promotion_deal") and the claims of each week (promotion_claims).
@@ -31,6 +33,7 @@ export type Deal = {
 type DealRow = { id: number; slug: string; title: string; subtitle?: string | null; icon?: string | null; actionLabel?: string | null; targetScreen?: string | null; metadata?: unknown };
 
 const kinds: DealKind[] = ["discount", "weekly_coupon", "trainer_bonus"];
+// "hyrox" is the service key of CrossFit (renamed on screen only, คลาส 3.1).
 export const DISCOUNT_SCOPES = ["fitness", "swim", "pilates", "airfit", "hyrox"];
 
 function record(value: unknown): Record<string, unknown> {
@@ -76,9 +79,11 @@ export function parseDeal(row: DealRow): Deal | null {
   return deal;
 }
 
-// Back-office save check for content type promotion_deal (null = fine).
+// Back-office save check for content type promotion_deal (null = fine). The staff discount (7.1) is a deal
+// of its own kind, never listed to members (lib/staff-discount.ts).
 export function dealProblem(metadata: Record<string, unknown>) {
-  if (!kinds.includes(metadata.kind as DealKind)) return "promotion_deal: metadata.kind ต้องเป็น discount, weekly_coupon หรือ trainer_bonus";
+  if (metadata.kind === "staff_discount") return staffDiscountProblem(metadata);
+  if (!kinds.includes(metadata.kind as DealKind)) return "promotion_deal: metadata.kind ต้องเป็น discount, weekly_coupon, trainer_bonus หรือ staff_discount";
   const deal = parseDeal({ id: 0, slug: "check", title: "check", metadata });
   if (!deal && metadata.kind === "discount") return "promotion_deal: ส่วนลดต้องมี metadata.percent 1-90 และ metadata.scope เช่น [\"fitness\",\"swim\",\"pilates\",\"airfit\"]";
   if (!deal && metadata.kind === "weekly_coupon") return "promotion_deal: แถมคูปองต้องมี metadata.couponCode (รหัสคูปองตัวพิมพ์ใหญ่) และ checkinDays 1-7";
@@ -130,6 +135,13 @@ export async function activeDiscount(read: (sql: string, params?: unknown[]) => 
   if (!Array.isArray(rows)) return null;
   const deal = rows.map(parseDeal).filter((item): item is Deal => Boolean(item && item.kind === "discount")).sort((a, b) => b.percent - a.percent)[0];
   return deal ? { slug: deal.slug, title: deal.title, percent: deal.percent, scope: deal.scope, until: week.lastDay } : null;
+}
+
+// The weekly deal as one of the offers checkout compares (lib/pricing.ts bestOffer); the payment keeps
+// `discount` as before for the deal's own counts.
+export function dealOffer(discount: ActiveDiscount | null | undefined): PercentOffer | null {
+  if (!discount) return null;
+  return { pricing: "deal", percent: discount.percent, scope: discount.scope, detail: { discountDeal: discount.slug } };
 }
 
 export function priceWithDiscount(price: number, scope: string | null, discount: ActiveDiscount | null) {

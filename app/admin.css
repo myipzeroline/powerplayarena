@@ -651,6 +651,7 @@
 .admin-console :where(.admin-row-actions, .admin-pagination, .admin-filterbar, .member-toolbar, .member-history, .member-table-scroll td, .dash-refresh, .dash-action, .dash-queue td, .admin-table-scroll td, .payment-action-buttons, .qr-scanner-actions) button,
 .admin-console .admin-form-actions button.ghost,
 .admin-console .admin-profile-modal-actions button.ghost,
+.admin-console :is(.contract-actions button.ghost, .contract-terms-toggle),
 .admin-console :is(.admin-refresh, .admin-export, .admin-button) {
   display: inline-flex;
   align-items: center;
@@ -675,6 +676,7 @@
 .admin-console :where(.admin-row-actions, .admin-pagination, .admin-filterbar, .member-toolbar, .member-history, .member-table-scroll td, .dash-refresh, .dash-action, .dash-queue td, .admin-table-scroll td, .payment-action-buttons, .qr-scanner-actions) button:hover:not(:disabled),
 .admin-console .admin-form-actions button.ghost:hover:not(:disabled),
 .admin-console .admin-profile-modal-actions button.ghost:hover:not(:disabled),
+.admin-console :is(.contract-actions button.ghost, .contract-terms-toggle):hover:not(:disabled),
 .admin-console :is(.admin-refresh, .admin-export, .admin-button):hover {
   border-color: var(--admin-line-strong);
   background: var(--admin-surface-2);
@@ -5128,4 +5130,1152 @@ dialog.admin-modal-backdrop::backdrop {
   .admin-group-cards > article {
     grid-template-columns: auto minmax(0, 1fr);
   }
+}
+
+/* ---------- Release 2026-12-19: colour by kind of work (ภาพรวม 1.1) ----------
+   Each menu group (and its pages and dashboard panels) has a hue: overview indigo, front counter blue,
+   classes and activities violet, prices and sales orange, app content teal, reports green, team rose,
+   system slate. The hue marks where you are; status keeps its own colours and words. Ink on tint reads
+   at 4.5:1 or more in both themes. */
+.admin-console {
+  --tone-overview: oklch(0.5 0.16 275); --tone-overview-soft: oklch(0.955 0.025 275); --tone-overview-ink: oklch(0.42 0.15 275);
+  --tone-counter: oklch(0.53 0.15 245); --tone-counter-soft: oklch(0.955 0.025 245); --tone-counter-ink: oklch(0.43 0.13 245);
+  --tone-activity: oklch(0.53 0.17 305); --tone-activity-soft: oklch(0.955 0.03 305); --tone-activity-ink: oklch(0.44 0.16 305);
+  --tone-sales: oklch(0.64 0.17 50); --tone-sales-soft: oklch(0.96 0.035 60); --tone-sales-ink: oklch(0.47 0.14 45);
+  --tone-content: oklch(0.56 0.1 190); --tone-content-soft: oklch(0.955 0.025 190); --tone-content-ink: oklch(0.42 0.08 195);
+  --tone-reports: oklch(0.53 0.13 150); --tone-reports-soft: oklch(0.955 0.035 150); --tone-reports-ink: oklch(0.41 0.11 150);
+  --tone-team: oklch(0.56 0.17 5); --tone-team-soft: oklch(0.96 0.025 5); --tone-team-ink: oklch(0.46 0.16 5);
+  --tone-system: oklch(0.52 0.03 250); --tone-system-soft: oklch(0.955 0.008 250); --tone-system-ink: oklch(0.42 0.03 250);
+}
+.admin-console[data-theme="dark"] {
+  --tone-overview: oklch(0.74 0.13 275); --tone-overview-soft: oklch(0.29 0.05 275); --tone-overview-ink: oklch(0.86 0.08 275);
+  --tone-counter: oklch(0.75 0.12 245); --tone-counter-soft: oklch(0.29 0.05 245); --tone-counter-ink: oklch(0.86 0.07 245);
+  --tone-activity: oklch(0.75 0.14 305); --tone-activity-soft: oklch(0.29 0.055 305); --tone-activity-ink: oklch(0.87 0.08 305);
+  --tone-sales: oklch(0.78 0.14 60); --tone-sales-soft: oklch(0.31 0.055 55); --tone-sales-ink: oklch(0.88 0.09 65);
+  --tone-content: oklch(0.76 0.09 190); --tone-content-soft: oklch(0.29 0.04 190); --tone-content-ink: oklch(0.87 0.06 190);
+  --tone-reports: oklch(0.77 0.12 150); --tone-reports-soft: oklch(0.29 0.045 150); --tone-reports-ink: oklch(0.87 0.08 150);
+  --tone-team: oklch(0.76 0.13 5); --tone-team-soft: oklch(0.3 0.05 5); --tone-team-ink: oklch(0.87 0.07 5);
+  --tone-system: oklch(0.74 0.03 250); --tone-system-soft: oklch(0.28 0.012 250); --tone-system-ink: oklch(0.86 0.02 250);
+}
+.admin-console [data-tone="overview"] { --tone: var(--tone-overview); --tone-soft: var(--tone-overview-soft); --tone-ink: var(--tone-overview-ink); }
+.admin-console [data-tone="counter"] { --tone: var(--tone-counter); --tone-soft: var(--tone-counter-soft); --tone-ink: var(--tone-counter-ink); }
+.admin-console [data-tone="activity"] { --tone: var(--tone-activity); --tone-soft: var(--tone-activity-soft); --tone-ink: var(--tone-activity-ink); }
+.admin-console [data-tone="sales"] { --tone: var(--tone-sales); --tone-soft: var(--tone-sales-soft); --tone-ink: var(--tone-sales-ink); }
+.admin-console [data-tone="content"] { --tone: var(--tone-content); --tone-soft: var(--tone-content-soft); --tone-ink: var(--tone-content-ink); }
+.admin-console [data-tone="reports"] { --tone: var(--tone-reports); --tone-soft: var(--tone-reports-soft); --tone-ink: var(--tone-reports-ink); }
+.admin-console [data-tone="team"] { --tone: var(--tone-team); --tone-soft: var(--tone-team-soft); --tone-ink: var(--tone-team-ink); }
+.admin-console [data-tone="system"] { --tone: var(--tone-system); --tone-soft: var(--tone-system-soft); --tone-ink: var(--tone-system-ink); }
+
+.admin-nav-section[data-tone] > p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tone-ink);
+  font-weight: 600;
+}
+.admin-nav-section[data-tone] > p::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.admin-nav-section[data-tone] .admin-nav-icon {
+  color: var(--tone);
+}
+.admin-nav-section[data-tone] button.on {
+  background: var(--tone-soft);
+  color: var(--tone-ink);
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+.admin-nav-section[data-tone] button.on .admin-nav-icon {
+  color: var(--tone-ink);
+}
+.admin-top-group {
+  display: inline-block;
+  margin-bottom: 4px;
+  border-radius: 999px;
+  background: var(--tone-soft, var(--admin-surface-3));
+  color: var(--tone-ink, var(--admin-muted));
+  padding: 1px 10px;
+  font-size: var(--admin-text-xs);
+  font-weight: 600;
+}
+.admin-badge.info {
+  background: var(--admin-info-soft);
+  color: var(--admin-info);
+}
+
+/* ---------- ราคาและเวลา (admin-prices) ---------- */
+.admin-price-tabs {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.admin-price-table {
+  min-width: 760px;
+}
+.admin-price-table th[scope="row"] {
+  min-width: 200px;
+  font-weight: 600;
+}
+.admin-price-table th[scope="row"] small {
+  display: block;
+  color: var(--admin-soft);
+  font-weight: 400;
+}
+.admin-price-table th[scope="row"] .admin-badge {
+  margin: 4px 4px 0 0;
+}
+.admin-price-table td input,
+.admin-price-table td select {
+  width: 100%;
+  min-width: 92px;
+}
+.admin-price-table td input[type="date"] {
+  min-width: 140px;
+}
+.admin-price-table td:has(.admin-badge) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.admin-price-table tr.muted th,
+.admin-price-list li.muted {
+  opacity: 0.62;
+}
+.admin-price-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-price-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--admin-line);
+  padding: 8px 0;
+}
+.admin-price-list li span {
+  color: var(--admin-muted);
+}
+
+/* ---------- เปิด/ปิดไอคอน (admin-icons) ---------- */
+.admin-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.admin-icon-switch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 0 10px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  background: var(--admin-surface);
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.admin-icon-switch.off {
+  background: var(--admin-surface-2);
+}
+.admin-icon-switch.off .admin-icon-glyph,
+.admin-icon-switch.off .admin-icon-name {
+  opacity: 0.55;
+}
+.admin-icon-glyph {
+  grid-row: span 2;
+  font-size: 1.35rem;
+}
+.admin-icon-name {
+  font-weight: 600;
+}
+.admin-icon-switch input {
+  grid-row: span 2;
+  width: 38px;
+  height: 22px;
+  accent-color: var(--admin-accent);
+}
+.admin-icon-switch small {
+  color: var(--admin-soft);
+}
+
+/* ---------- Dashboard: colour by kind (1.1), daily summary (1.2), member split (1.4) ---------- */
+.admin-console .dash {
+  --metric-visits: #0071bb; --metric-bookings: #834bb9; --metric-sales: #218041; --metric-newMembers: #da6600;
+}
+.admin-console[data-theme="dark"] .dash {
+  --metric-visits: #4b99d7; --metric-bookings: #a074d0; --metric-sales: #50a064; --metric-newMembers: #d27830;
+}
+.dash-panel[data-tone] > h2,
+.dash-panel[data-tone] .dash-trend-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dash-panel[data-tone] > h2::before,
+.dash-panel[data-tone] .dash-trend-head h2::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.dash-figures.metric dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dash-figures.metric dt::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--metric-color, var(--admin-line-strong));
+}
+.dash [data-metric="visits"] { --metric-color: var(--metric-visits); }
+.dash [data-metric="bookings"] { --metric-color: var(--metric-bookings); }
+.dash [data-metric="sales"] { --metric-color: var(--metric-sales); }
+.dash [data-metric="newMembers"] { --metric-color: var(--metric-newMembers); }
+.dash-scope-note,
+.dash-trend-hint {
+  margin: -4px 0 12px;
+  color: var(--admin-soft);
+  font-size: var(--admin-text-sm);
+}
+.dash-trend-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.dash-trend-head h2 {
+  margin: 0;
+  font-size: var(--admin-text-lg);
+  font-weight: 600;
+}
+.dash-trend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 24px;
+}
+.dash-mini {
+  margin: 0;
+  min-width: 0;
+}
+.dash-mini figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.dash-mini figcaption b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--admin-heading);
+  font-size: var(--admin-text-md);
+}
+.dash-mini figcaption b::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--metric-color);
+}
+.dash-mini figcaption span,
+.dash-mini-readout {
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.dash-mini-readout {
+  min-height: 1.5em;
+  margin: 2px 0 6px;
+  color: var(--admin-text);
+}
+.dash-mini-bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: 2px;
+  height: 84px;
+  border-bottom: 1px solid var(--admin-line-strong);
+}
+.dash-mini-bars button {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.dash-mini-bars button span {
+  display: block;
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--metric-color);
+  opacity: 0.55;
+}
+.dash-mini-bars button.active span,
+.dash-mini-bars button:hover span {
+  opacity: 1;
+}
+.dash-mini-bars button:focus-visible {
+  outline: 2px solid var(--admin-accent);
+  outline-offset: 1px;
+}
+.dash-figure-button {
+  display: inline-grid;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dash-figure-button small {
+  color: var(--admin-accent-text) !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dash-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.dash-split-item {
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  background: var(--admin-surface-2);
+  padding: 10px 12px;
+  color: var(--admin-text);
+  font: inherit;
+  text-align: left;
+}
+button.dash-split-item {
+  cursor: pointer;
+}
+button.dash-split-item:hover {
+  border-color: var(--tone, var(--admin-line-strong));
+}
+.dash-split-item span {
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+.dash-split-item b {
+  font-size: var(--admin-text-xl);
+}
+.dash-split-item:is(.regular, .promotion) span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dash-split-item:is(.regular, .promotion) span::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--metric-visits);
+}
+.dash-split-item.promotion span::before {
+  background: var(--metric-newMembers);
+}
+.dash-split-dialog .admin-segment {
+  margin: 0 0 12px;
+}
+.dash-split-dialog .dash-people {
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* ---------- Trainers (5.1–5.2), courts (2.1–2.2), approvals (6.2) ---------- */
+.admin-trainer-filters {
+  flex-wrap: wrap;
+}
+.admin-segment-label {
+  align-self: center;
+  padding: 0 8px;
+  color: var(--admin-soft);
+  font-size: var(--admin-text-sm);
+}
+.admin-trainer-table {
+  min-width: 720px;
+}
+.admin-trainer-table td {
+  vertical-align: middle;
+}
+.admin-trainer-table td small {
+  display: block;
+  color: var(--admin-soft);
+}
+.admin-trainer-table tr.muted td {
+  opacity: 0.7;
+}
+.admin-trainer-table .admin-trainer-photo {
+  width: 48px;
+  height: 48px;
+}
+.admin-sort {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-sort:hover {
+  text-decoration: underline;
+}
+.admin-history-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-history-list li {
+  display: grid;
+  gap: 2px;
+  border-bottom: 1px solid var(--admin-line);
+  padding-bottom: 8px;
+}
+.admin-history-list span,
+.admin-history-list small {
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+.admin-court-badges {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.admin-public-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--admin-text-sm);
+  cursor: pointer;
+}
+.admin-public-switch input {
+  width: 32px;
+  height: 18px;
+  accent-color: var(--admin-accent);
+}
+.admin-court-note {
+  color: var(--admin-warn) !important;
+}
+.admin-approvals h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.admin-approvals h2 svg {
+  width: 18px;
+  height: 18px;
+  color: var(--tone);
+}
+.admin-approval-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-approval-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  padding: 10px 12px;
+}
+.admin-approval-list li > div:first-child {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+.admin-approval-list small {
+  color: var(--admin-muted);
+}
+.admin-approval-recent {
+  margin-top: 12px;
+}
+.admin-approval-recent ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-approval-recent small {
+  color: var(--admin-soft);
+}
+
+/* ---------- Classes (คลาส 3.2): paid classes and the club's free classes in two colours ---------- */
+.admin-console .admin-class-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 4px 0 0;
+  font-size: var(--admin-text-sm);
+}
+.admin-class-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.admin-class-legend span::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--class-color);
+}
+.admin-console :is(.admin-class-legend span, .admin-timetable-cell, .admin-class-session, .admin-class-program, .admin-class-type).paid {
+  --class-color: var(--tone-sales);
+  --class-soft: var(--tone-sales-soft);
+  --class-ink: var(--tone-sales-ink);
+}
+.admin-console :is(.admin-class-legend span, .admin-timetable-cell, .admin-class-session, .admin-class-program, .admin-class-type).free {
+  --class-color: var(--tone-reports);
+  --class-soft: var(--tone-reports-soft);
+  --class-ink: var(--tone-reports-ink);
+}
+.admin-console .admin-timetable-cell.paid,
+.admin-console .admin-timetable-cell.free {
+  border-color: var(--class-color);
+  background: var(--class-soft);
+}
+.admin-console .admin-class-session.paid,
+.admin-console .admin-class-session.free,
+.admin-console .admin-class-program.paid,
+.admin-console .admin-class-program.free {
+  border-color: var(--class-color);
+}
+.admin-class-type {
+  display: inline-block;
+  margin: 2px 0;
+  border-radius: 999px;
+  background: var(--class-soft);
+  color: var(--class-ink);
+  padding: 1px 8px;
+  font-size: var(--admin-text-xs);
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* ---------- Printed agreement (เพิ่มเติม 9): A4, the company's draft layout ---------- */
+.contract-sheet {
+  max-width: 210mm;
+  margin: 0 auto;
+  border: 1px solid oklch(0.86 0.008 150);
+  border-radius: 8px;
+  background: #fff;
+  padding: 14mm 14mm 10mm;
+  color: #1a1a1a;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.contract-sheet .receipt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: -6mm -6mm 6mm 0;
+}
+.contract-banner {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 16px;
+  border-top: 4px solid #c9a15c;
+  background: #111;
+  color: #f1d9a8;
+  padding: 12px 16px;
+}
+.contract-brand b {
+  display: block;
+  font-size: 1.2rem;
+  letter-spacing: 0.3em;
+}
+.contract-brand small {
+  color: #d8c49a;
+}
+.contract-banner h1 {
+  margin: 0;
+  color: #f1d9a8;
+  font-size: 1.35rem;
+}
+.contract-banner p {
+  margin: 0;
+  letter-spacing: 0.3em;
+  font-size: 0.7rem;
+}
+.contract-banner dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: 0.78rem;
+}
+.contract-banner dt {
+  color: #d8c49a;
+}
+.contract-banner dd {
+  margin: 0;
+  color: #fff;
+  font-weight: 600;
+}
+.contract-parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 12px 0;
+}
+.contract-parties section,
+.contract-signatures section {
+  border: 1px solid #c9a15c;
+  border-radius: 6px;
+  padding: 0 12px 10px;
+}
+.contract-parties h2,
+.contract-signatures h2 {
+  margin: 0 -12px 8px;
+  border-radius: 6px 6px 0 0;
+  background: #111;
+  color: #f1d9a8;
+  padding: 4px 12px;
+  font-size: 0.8rem;
+}
+.contract-parties dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 10px;
+  margin: 0;
+}
+.contract-parties dt {
+  color: #555;
+}
+.contract-parties dd {
+  margin: 0;
+  border-bottom: 1px dotted #999;
+  min-height: 1.4em;
+}
+.contract-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 6px;
+  border-bottom: 1px solid #c9a15c;
+  background: #f1ede4;
+  padding: 4px 10px;
+  font-size: 0.92rem;
+}
+.contract-section h2 span {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #111;
+  color: #fff;
+  font-size: 0.75rem;
+}
+.contract-section p {
+  margin: 4px 0;
+}
+.contract-section mark {
+  background: #f3e3c3;
+  color: inherit;
+  font-weight: 600;
+}
+.contract-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.contract-box {
+  min-height: 2.6em;
+  border: 1px solid #c9a15c;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.contract-accepted {
+  color: #555;
+  font-size: 0.76rem;
+}
+.contract-signatures {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.contract-signatures.two {
+  grid-template-columns: 1fr 1fr;
+}
+.contract-signatures.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.contract-signatures p {
+  margin: 10px 0 0;
+  text-align: center;
+}
+.contract-footer {
+  margin-top: 10px;
+  border-top: 2px solid #c9a15c;
+  padding-top: 6px;
+  color: #555;
+  font-size: 0.72rem;
+  text-align: center;
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 8mm;
+  }
+  .contract-sheet {
+    max-width: none;
+    border: 0;
+    padding: 0;
+    font-size: 9pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .contract-sheet .receipt-actions {
+    display: none;
+  }
+}
+
+/* ---------- The agreement form (components/member-contract.tsx) inside a back-office dialog ---------- */
+.admin-console .contract-modal {
+  width: min(760px, 100%);
+}
+/* The form scrolls inside the dialog; its buttons stay at the bottom. */
+.admin-console .contract-modal > .contract-form {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px 0;
+}
+.admin-console .contract-head h2 {
+  margin: 2px 0;
+}
+.admin-console .contract-head small,
+.admin-console .contract-lead {
+  color: var(--admin-muted);
+}
+.admin-console .contract-head p {
+  margin: 0;
+}
+.admin-console .contract-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  padding: 12px;
+}
+.admin-console .contract-fields label,
+.admin-console .contract-accept label {
+  display: grid;
+  gap: 4px;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+.admin-console .contract-fields .wide {
+  grid-column: 1 / -1;
+}
+.admin-console .contract-consent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+}
+.admin-console .contract-consent label,
+.admin-console .contract-accept label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--admin-text);
+}
+.admin-console .contract-accept {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--admin-warn);
+  border-radius: var(--admin-radius);
+  background: var(--admin-warn-soft);
+  padding: 12px;
+}
+.admin-console .contract-terms {
+  max-height: 260px;
+  overflow: auto;
+  border-top: 1px solid var(--admin-line);
+  padding-top: 8px;
+  font-size: var(--admin-text-sm);
+}
+.admin-console .contract-terms h3 {
+  margin: 8px 0 4px;
+}
+.admin-console .contract-terms-toggle {
+  justify-self: start;
+}
+.admin-console .contract-error {
+  margin: 0;
+  color: var(--admin-bad);
+}
+.admin-console .contract-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -20px;
+  border-top: 1px solid var(--admin-line);
+  background: var(--admin-surface);
+  padding: 12px 20px 16px;
+}
+.admin-console .contract-fields legend,
+.admin-console .contract-accept legend {
+  padding: 0 6px;
+  color: var(--admin-heading);
+  font-weight: 600;
+}
+.admin-console .contract-fields :is(input:not([type="radio"], [type="checkbox"]), textarea) {
+  width: 100%;
+}
+.admin-console :is(.contract-consent, .contract-accept) input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--admin-accent);
+}
+.member-sale-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.member-contracts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.member-contracts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+}
+.member-contracts li span {
+  grid-column: 1;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+.member-contracts li a {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.member-toolbar-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+.member-no-phone {
+  color: var(--admin-soft);
+  font-size: var(--admin-text-sm);
+}
+.admin-scope-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  padding: 10px 12px;
+}
+.admin-scope-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.admin-scope-picker small {
+  grid-column: 1 / -1;
+  color: var(--admin-soft);
+}
+
+/* ---------- Promotion › ส่วนลดพนักงาน (7.1) ---------- */
+.admin-staff-discount-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  padding: 12px;
+}
+.admin-staff-discount-settings label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--admin-text-sm);
+}
+.admin-staff-discount-settings .wide,
+.admin-staff-discount-settings .admin-form-actions {
+  grid-column: 1 / -1;
+}
+.admin-staff-discount-settings .admin-inline-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- รายงาน 8: sales by channel / kind; finance channel column (8.2.1) ---------- */
+.admin-sales-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 8px 0 14px;
+}
+.admin-sales-summary .report-card:is(.channel-app, .channel-counter) > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.admin-sales-summary .report-card:is(.channel-app, .channel-counter) > span::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--tone-counter);
+}
+.admin-sales-summary .report-card.channel-counter > span::before {
+  background: var(--tone-sales);
+}
+.admin-sales-kinds {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.admin-sales-kinds li {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(60px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--admin-text-sm);
+}
+.admin-sales-kinds small {
+  color: var(--admin-soft);
+}
+.admin-sales-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--admin-surface-3);
+}
+.admin-sales-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--tone-reports);
+}
+.admin-sales-table {
+  min-width: 980px;
+}
+.admin-sales-table tfoot th,
+.admin-sales-table tfoot td {
+  border-top: 2px solid var(--admin-line-strong);
+  font-weight: 600;
+}
+.admin-sales-giveaways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.admin-sales-giveaways dt {
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+.admin-sales-giveaways dd {
+  margin: 2px 0 0;
+  font-size: var(--admin-text-lg);
+  font-weight: 600;
+}
+.admin-channel {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: var(--admin-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.admin-channel.app {
+  background: var(--tone-counter-soft);
+  color: var(--tone-counter-ink);
+}
+.admin-channel.counter {
+  background: var(--tone-sales-soft);
+  color: var(--tone-sales-ink);
+}
+.admin-regular-price {
+  margin-right: 6px;
+  color: var(--admin-soft);
+  font-weight: 400;
+}
+
+.qr-scanner-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0;
+  border: 1px solid var(--admin-line);
+  border-radius: var(--admin-radius);
+  padding: 8px 12px;
+}
+.qr-scanner-people legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.qr-scanner-people label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Home-screen app and LINE OA help (account menu, เพิ่มเติม 9) */
+.admin-apps-help {
+  width: min(820px, 100%);
+}
+
+.admin-apps-body {
+  display: grid;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 20px;
+}
+
+.admin-apps-body > section + section {
+  border-top: 1px solid var(--admin-line);
+  padding-top: 16px;
+}
+
+.admin-apps-body h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--admin-heading);
+  font-size: var(--admin-text-lg);
+  font-weight: 600;
+}
+
+.admin-apps-body h3 svg {
+  width: 18px;
+  height: 18px;
+  color: var(--admin-accent);
+}
+
+.admin-apps-body h4 {
+  margin: 0 0 4px;
+  color: var(--admin-heading);
+  font-size: var(--admin-text-md);
+  font-weight: 600;
+}
+
+.admin-apps-body p {
+  margin: 0 0 8px;
+  max-width: 72ch;
+  line-height: 1.55;
+}
+
+.admin-apps-body ol {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding-left: 1.4em;
+  line-height: 1.5;
+}
+
+.admin-apps-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px 24px;
+}
+
+.admin-apps-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.admin-apps-note {
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+
+.admin-apps-installed {
+  display: inline-block;
+  border-radius: var(--admin-radius-sm);
+  background: var(--admin-good-soft, var(--admin-surface-2));
+  padding: 4px 10px;
+  color: var(--admin-good, var(--admin-accent));
+  font-weight: 600;
+}
+
+/* Icon page: the switches and the save button sit inside the panel's padding. */
+.admin-icons .admin-panel > :is(.admin-icon-grid, .admin-form-actions, .admin-notice) {
+  margin: 12px 20px 0;
+}
+.admin-icons .admin-panel > :last-child {
+  margin-bottom: 20px;
+}
+
+/* Price approvals: the requests and the recent decisions sit inside the panel's padding. */
+.admin-approvals > :is(.admin-approval-list, .admin-approval-recent, .admin-state) {
+  margin: 12px 20px 0;
+}
+.admin-approvals > :last-child {
+  margin-bottom: 16px;
+}
+.admin-approval-recent summary {
+  cursor: pointer;
+  color: var(--admin-muted);
+  font-size: var(--admin-text-sm);
+}
+
+/* Daily summary: the four charts share one baseline even when a title wraps onto two lines. */
+.dash-trend-grid {
+  align-items: stretch;
+}
+.dash-mini {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+}
+.dash-mini .dash-mini-bars {
+  align-self: end;
 }

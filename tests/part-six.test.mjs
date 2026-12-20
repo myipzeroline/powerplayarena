@@ -289,7 +289,7 @@ test("checkout: Member packages need the confirmed member, a claimed weekly deal
   const route = (item, rows = {}) => load("app/api/payments/route.ts", {
     "@/lib/auth": { assertApiUser: async () => ({ id: 2 }), authErrorResponse: () => Response.json({}, { status: 401 }) },
     "@/lib/booking-rules": { expirePendingBookings: async () => {} },
-    "@/lib/security": { checkRateLimit: () => null, clientIp: async () => "test", parseJsonBody: async () => ({ contentId: 3, method: "promptpay", requestId: "req-pay-0009" }), validationErrorResponse: () => Response.json({}, { status: 400 }) },
+    "@/lib/security": { checkRateLimit: () => null, clientIp: async () => "test", parseJsonBody: async () => ({ contentId: 3, method: "promptpay", requestId: "req-pay-0009", contractId: 12 }), validationErrorResponse: () => Response.json({}, { status: 400 }) },
     "@/lib/payment-catalog": { resolvePaymentItem: async () => item },
     "@/lib/db": { query: async (sql) => { for (const [needle, value] of Object.entries(rows)) if (sql.includes(needle)) return value; return []; }, createPublicId: (prefix) => `${prefix}NEW`, pool: { getConnection: async () => conn } },
   });
@@ -306,7 +306,7 @@ test("checkout: Member packages need the confirmed member, a claimed weekly deal
   const plan = { amount: 2000, itemName: "Swim 1 เดือน", itemType: "membership", contentId: 3, grant: { months: 1 }, scope: "swim", memberOnly: false };
   const deal = [{ id: 1, slug: "deal-package-10", title: "ส่วนลด", metadata: '{"kind":"discount","percent":10,"scope":["fitness","swim"]}' }];
   const response = await route(plan, { "FROM promotion_claims pc": deal }).POST(new Request("http://localhost/api/payments", { method: "POST" }));
-  assert.deepEqual(await response.json(), { paymentNo: "PAYNEW", status: "created", amount: 1800, discount: { deal: "deal-package-10", percent: 10, original: 2000 } });
+  assert.deepEqual(await response.json(), { paymentNo: "PAYNEW", status: "created", amount: 1800, pricing: "deal", regularPrice: 2000, discount: { deal: "deal-package-10", percent: 10, original: 2000 } });
   const payment = conn.statements.find(([sql]) => sql.startsWith("INSERT INTO payments"));
   assert.equal(payment[1][4], 1800);
 });
@@ -329,6 +329,8 @@ test("the PromptPay page counts down the QR: a booking's hold, a package's 15 mi
     assert.equal(open.qrExpiresIn, 840);
     assert.equal(open.qrExpired, false);
     assert.equal(open.original, 2000, "the price before the weekly deal");
+    assert.equal(open.pricing, "deal", "payments before this release carry only the weekly deal");
+    assert.match(seen[0][0], /COALESCE\(JSON_VALUE\(p\.metadata, '\$\.regularPrice'\), JSON_VALUE\(p\.metadata, '\$\.discount\.original'\)\) original/, "promotion and staff prices show their regular price too");
     assert.equal(open.payee.name, process.env.PROMPTPAY_NAME || "PPA Power Play Sport Club");
     assert.match(seen[0][0], /INTERVAL 15 MINUTE\)\) qrSeconds/);
     const lapsed = await (await route.GET(new NextRequest("http://localhost/api/payments/promptpay?paymentNo=PAYLAPS1234"))).json();
@@ -386,7 +388,7 @@ test("seeded classes and deals pass the checks the back office applies", () => {
   assert.ok(rows.length >= 19, String(rows.length));
   for (const [, slug, title, price, metadata] of rows) assert.equal(programProblem({ id: 1, slug, title, price: Number(price), metadata }), null, slug);
   const deals = [...schema.matchAll(/\('promotion_deal', '([a-z0-9-]+)'[^\n]*'(\{[^']*\})', \d+\)/g)];
-  assert.equal(deals.length, 3);
+  assert.equal(deals.length, 4, "three weekly deals and the staff discount (7.1)");
   for (const [, slug, metadata] of deals) assert.equal(dealProblem(JSON.parse(metadata)), null, slug);
 });
 

@@ -34,7 +34,7 @@ Calm, clear, professional. Numbers are exact and labelled with their period; act
 1. **Action first.** What needs a person now sits at the top, with a count and the oldest wait.
 2. **Every number has a period.** Today, this month, last 30 days; never an unlabeled total.
 3. **Role-aware.** Show only what the signed-in staff member can act on; no empty panels for missing permissions.
-4. **Calm density.** Plain figures and short lists over decoration; color is reserved for status.
+4. **Calm density.** Plain figures and short lists over decoration. Status colours (good, warning, problem) mean status only; each area of work has its own quiet tone (overview indigo, counter blue, activities violet, sales orange, app content teal, reports green, team rose, system slate) on its menu group, page header and dashboard panel, so staff tell areas apart at a glance (ระบบหลังบ้าน 1.1).
 5. **Counter and phone.** Scannable in seconds on a counter screen, one readable column on a phone.
 
 ## Accessibility & Inclusion

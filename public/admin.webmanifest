@@ -1,0 +1,19 @@
+{
+  "id": "/AdminConsole",
+  "name": "PPA Power Play · หลังบ้าน",
+  "short_name": "PPA หลังบ้าน",
+  "description": "ระบบหลังบ้าน PPA Power Play: เคาน์เตอร์ การจอง การชำระเงิน สมาชิก และรายงาน",
+  "lang": "th",
+  "dir": "ltr",
+  "start_url": "/AdminConsole",
+  "scope": "/AdminConsole",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f7f6",
+  "theme_color": "#f5f7f6",
+  "icons": [
+    { "src": "/app-icons/admin-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icons/admin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icons/admin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -8,6 +8,8 @@ import { sharedCache } from "@/lib/shared-cache";
 import { memberTierFor, memberTierSettings } from "@/lib/member-tier";
 import { ratingSettings, tierFor } from "@/lib/rank";
 import { activeDiscount } from "@/lib/promotions";
+import { withEffectivePrice } from "@/lib/pricing";
+import { staffDiscountFor } from "@/lib/staff-discount";
 
 // The catalog is the same for every member: read once a minute per server, not on every app open.
 const catalogTtlMs = 60_000;
@@ -24,7 +26,7 @@ export async function GET() {
   } catch (error) {
     return authErrorResponse(error);
   }
-  const [wallet, sports, bookings, coupons, expiredCoupons, trainers, groups, notifications, contentItems, memberships, membershipPauses, entitlements, pendingPayments, walletLedger, consent, visits, spendRows, ratingRows, settings, weeklyDiscount] = await Promise.all([
+  const [wallet, sports, bookings, coupons, expiredCoupons, trainers, groups, notifications, contentItems, memberships, membershipPauses, entitlements, pendingPayments, walletLedger, consent, visits, spendRows, ratingRows, settings, weeklyDiscount, staffDiscount] = await Promise.all([
     query<{ balance: number; coinBalance: number; pointBalance: number }>(
       "SELECT balance, coin_balance coinBalance, point_balance pointBalance FROM wallet_accounts WHERE user_id = ? LIMIT 1",
       [user.id],
@@ -49,7 +51,7 @@ export async function GET() {
     query("SELECT id, title, body, status, created_at createdAt FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 10", [
       user.id,
     ]),
-    catalog("content", "SELECT id, content_type contentType, slug, title, subtitle, body, icon, image_url imageUrl, action_label actionLabel, target_screen targetScreen, price, CAST(metadata AS CHAR) metadata, sort_order sortOrder FROM app_content_items WHERE active = TRUE ORDER BY content_type, sort_order, id LIMIT 500"),
+    catalog("content", "SELECT id, content_type contentType, slug, title, subtitle, body, icon, image_url imageUrl, action_label actionLabel, target_screen targetScreen, price, promo_price promoPrice, DATE_FORMAT(promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(promo_until, '%Y-%m-%d') promoUntil, CAST(metadata AS CHAR) metadata, sort_order sortOrder FROM app_content_items WHERE active = TRUE AND content_type NOT IN ('shop_item') ORDER BY content_type, sort_order, id LIMIT 500"),
     query("SELECT id, plan_name planName, starts_at startsAt, ends_at endsAt, status, CAST(metadata AS CHAR) metadata FROM memberships WHERE user_id = ? AND status = 'active' AND ends_at > NOW() ORDER BY ends_at DESC LIMIT 5", [user.id]),
     // Every pause of a still-active membership (including finished ones) to show used/allowed pauses.
     query("SELECT mp.id, mp.membership_id membershipId, mp.starts_at startsAt, mp.ends_at endsAt, mp.days FROM membership_pauses mp JOIN memberships m ON m.id = mp.membership_id WHERE mp.user_id = ? AND mp.status = 'active' AND m.status = 'active' AND m.ends_at > NOW() ORDER BY mp.starts_at LIMIT 20", [user.id]),
@@ -73,6 +75,8 @@ export async function GET() {
     catalog("member-settings", "SELECT slug, CAST(metadata AS CHAR) metadata FROM app_content_items WHERE content_type = 'site_setting' AND slug IN ('member-tiers','skill-rating')") as Promise<{ slug: string; metadata: string | null }[]>,
     // Promotion: the weekly discount this member claimed (prices in the app show it; checkout applies it).
     activeDiscount((sql, params) => query(sql, params), user.id),
+    // The staff discount (7.1) of this member, with the uses left this year (off until they choose it).
+    staffDiscountFor((sql, params) => query(sql, params), user.id).catch(() => null),
   ]);
   const setting = (slug: string) => settings.find((row) => row.slug === slug)?.metadata;
   const skill = ratingSettings(setting("skill-rating"));
@@ -87,7 +91,8 @@ export async function GET() {
     trainers,
     groups,
     notifications,
-    contentItems,
+    // Today's price of each package (the promotion price while it runs) and its regular price.
+    contentItems: (contentItems as Record<string, unknown>[]).map((row) => withEffectivePrice(row)),
     memberships,
     membershipPauses,
     entitlements,
@@ -100,6 +105,7 @@ export async function GET() {
     skillRatings: ratingRows.map((row) => ({ ...row, rating: Number(row.rating), tier: tierFor(Number(row.rating), skill.tiers).name })),
     skillTiers: skill.tiers,
     weeklyDiscount,
+    staffDiscount: staffDiscount ? { title: staffDiscount.title, category: staffDiscount.category, percent: staffDiscount.percent, scope: staffDiscount.scope, usesLeft: staffDiscount.usesLeft, usesPerYear: staffDiscount.usesPerYear } : null,
     // The wallet offers "pay / attach slip" only when the PromptPay QR can be shown.
     promptPayEnabled: promptPayTargetValid(process.env.PROMPTPAY_ID || ""),
   });

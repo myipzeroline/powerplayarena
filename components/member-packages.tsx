@@ -5,8 +5,27 @@ import { Empty, money, Top } from "@/components/member-ui";
 import type { Bootstrap, ContentItem, Coupon, Membership } from "@/components/member-types";
 import { bangkokToday } from "@/lib/court-availability";
 import { localeTag, t } from "@/lib/i18n";
-import { addCalendarDays, addMonthsClamped, groupPackages, parseMeta, pauseDayChoices, pausesAllowedFor, perUnit, validityLabel, wallClockTime, type PackageGroup } from "@/lib/package-presentation";
-import { discounted, type ActiveDiscount } from "@/lib/promotions";
+import { addCalendarDays, addMonthsClamped, groupPackages, parseMeta, pauseDayChoices, pausesAllowedFor, pauseStartWindow, PAUSE_MIN_LEAD_DAYS, perUnit, validityLabel, wallClockTime, type PackageGroup } from "@/lib/package-presentation";
+import type { ActiveDiscount } from "@/lib/promotions";
+import { shareLimitOf, shownPrice } from "@/lib/pricing";
+
+// The member's best percent offer on these pages: the weekly deal, or their staff discount (โปรโมชัน 7.1)
+// with the uses left this year.
+export type MemberDiscount = ActiveDiscount & { staff?: { usesLeft: number; usesPerYear: number } };
+// โปรโมชัน 7.1: the member's staff discount and their choice to use one of its uses on this purchase.
+export type StaffToggle = { percent: number; usesLeft: number; usesPerYear: number; scope: string[]; on: boolean; onToggle: () => void };
+
+// The staff discount is never spent without asking: the member switches it on for the purchase they want.
+export function StaffDiscountSwitch({ toggle }: { toggle: StaffToggle }) {
+  return (
+    <div className={`deal-banner staff-switch${toggle.on ? " on" : ""}`} role="group" aria-label={t("ส่วนลดพนักงาน")}>
+      <span>🪪 {toggle.on
+        ? t("ใช้ส่วนลดพนักงาน {{value0}}% กับการซื้อครั้งนี้ · ราคาที่แสดงลดแล้ว · เหลือ {{value1}}/{{value2}} สิทธิ์ในปีนี้", { value0: toggle.percent, value1: toggle.usesLeft, value2: toggle.usesPerYear })
+        : t("คุณมีส่วนลดพนักงาน {{value0}}% · เหลือ {{value1}}/{{value2}} สิทธิ์ในปีนี้", { value0: toggle.percent, value1: toggle.usesLeft, value2: toggle.usesPerYear })}</span>
+      <button type="button" aria-pressed={toggle.on} onClick={toggle.onToggle}>{toggle.on ? t("ไม่ใช้สิทธิ์") : t("ใช้สิทธิ์กับการซื้อครั้งนี้")}</button>
+    </div>
+  );
+}
 
 // "monthly" and "time" are kept for links made before the Package tab joined them (rich menu, banners).
 export type PlanTab = "package" | "coupon" | "renew" | "monthly" | "time";
@@ -16,7 +35,6 @@ export type PlanPage = "fitness" | "swim";
 type PlansData = Pick<Bootstrap, "coupons" | "expiredCoupons" | "memberships" | "membershipPauses" | "pendingPayments">;
 
 
-const PAUSE_LEAD_DAYS = 30;
 
 // GYMNOS › Fitness / Swim (รายการที่ 4, แก้ 6-7): one page, two tabs: Package (TIME · per visit and
 // MONTHLY sections) and Coupon.
@@ -59,6 +77,11 @@ function numberMeta(item: { metadata?: unknown }, key: string) {
 
 type ExtraRow = { key: string | number; label: string; sub?: string; price: number; original?: number; onClick: () => void };
 
+// คูปอง 6.1 (brochure "แชร์ได้ 2 คน" / "แชร์ได้ไม่จำกัด"): who may come in on one pack.
+function shareText(limit: number) {
+  return limit === 0 ? t("🤝 แชร์ได้ไม่จำกัดจำนวนคน") : limit >= 2 ? t("🤝 แชร์ได้ {{value0}} คน", { value0: limit }) : t("ใช้ได้คนเดียว");
+}
+
 export function pageOf(item: { metadata?: unknown }) {
   const page = parseMeta(item.metadata).page;
   return typeof page === "string" && page ? page : "fitness";
@@ -74,12 +97,16 @@ export function PriceTag({ price, original, className }: { price: number; origin
   );
 }
 
-function priceFor(price: number | string | undefined, page: string, discount?: ActiveDiscount | null) {
-  const value = Number(price || 0);
-  return discount && discount.scope.includes(page) ? { price: discounted(value, discount.percent), original: value } : { price: value, original: undefined };
+// What checkout charges for an item of this page (lib/pricing.ts): the lowest of today's price (the
+// promotion price while it runs) and the member's percent offer on the regular price, with the regular
+// price struck through when it is lower.
+function priceFor(item: { price?: number | string; regularPrice?: number | null }, page: string, discount?: MemberDiscount | null) {
+  const offers = discount && discount.scope.includes(page) ? [{ pricing: discount.staff ? "staff" as const : "deal" as const, percent: discount.percent, scope: [page] }] : [];
+  const shown = shownPrice({ price: Number(item.price || 0), regularPrice: item.regularPrice ?? null }, page, offers);
+  return { price: shown.price, original: shown.original };
 }
 
-// "Extra" variants (Fitness + Swim / Fitness + Hyrox) collapse under their base option.
+// "Extra" variants (Fitness + Swim / Fitness + CrossFit) collapse under their base option.
 function ExtraPanel({ label, rows, standalone = false }: { label: string; rows: ExtraRow[]; standalone?: boolean }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -102,9 +129,9 @@ function ExtraPanel({ label, rows, standalone = false }: { label: string; rows: 
 
 // "Fitness + Swim 2,000 + 700 ฿": the bundle of the same package and what it adds to the base price
 // (coupons show how long they last instead).
-function extraRow(base: { price?: number | string }, extra: ContentItem | Coupon, onClick: () => void, page: string, discount?: ActiveDiscount | null, validity?: string): ExtraRow {
+function extraRow(base: { price?: number | string }, extra: ContentItem | Coupon, onClick: () => void, page: string, discount?: MemberDiscount | null, validity?: string): ExtraRow {
   const difference = Number(extra.price) - Number(base.price);
-  const priced = priceFor(extra.price, page, discount);
+  const priced = priceFor(extra, page, discount);
   return { key: extra.id, label: t(labelOf(extra)), sub: validity || (difference > 0 ? `${money(base.price)} + ${money(difference)} ฿` : undefined), price: priced.price, original: priced.original, onClick };
 }
 
@@ -119,10 +146,10 @@ function packageSubtitle(item: ContentItem, kind: "monthly" | "time") {
   return parts.filter(Boolean).join(" · ");
 }
 
-function PackageBlock({ group, kind, page, discount, onSelect }: { group: PackageGroup<ContentItem>; kind: "monthly" | "time"; page: string; discount?: ActiveDiscount | null; onSelect: (item: ContentItem) => void }) {
+function PackageBlock({ group, kind, page, discount, onSelect }: { group: PackageGroup<ContentItem>; kind: "monthly" | "time"; page: string; discount?: MemberDiscount | null; onSelect: (item: ContentItem) => void }) {
   const base = group.base;
   const sub = packageSubtitle(base, kind);
-  const priced = priceFor(base.price, page, discount);
+  const priced = priceFor(base, page, discount);
   return (
     <div className="pkg-block">
       <button type="button" className={group.extras.length ? "pkg-row has-extra" : "pkg-row"} onClick={() => onSelect(base)}>
@@ -136,7 +163,7 @@ function PackageBlock({ group, kind, page, discount, onSelect }: { group: Packag
 
 // Coupon packs of a page (coupons with metadata.tab = "coupon"): "10 ใบ · ใช้งานได้ 2 เดือน · เฉลี่ย 160
 // ฿/วัน", each with its Extra bundles. Tapping the price goes straight to payment.
-export function CouponPacks({ coupons, onBuy, page = "fitness", discount }: { coupons: Coupon[]; onBuy: (coupon: Coupon) => void; page?: string; discount?: ActiveDiscount | null }) {
+export function CouponPacks({ coupons, onBuy, page = "fitness", discount }: { coupons: Coupon[]; onBuy: (coupon: Coupon) => void; page?: string; discount?: MemberDiscount | null }) {
   const groups = groupPackages(coupons.filter((coupon) => parseMeta(coupon.metadata).tab === "coupon" && pageOf(coupon) === page));
   if (!groups.length) return <Empty text={t("ยังไม่มีคูปองเปิดจำหน่าย")} />;
   return (
@@ -145,7 +172,7 @@ export function CouponPacks({ coupons, onBuy, page = "fitness", discount }: { co
         const base = group.base;
         const meta = parseMeta(base.metadata);
         const uses = Number(base.totalUses || 0);
-        const priced = priceFor(base.price, page, discount);
+        const priced = priceFor(base, page, discount);
         return (
           <div className="pkg-block" key={group.key}>
             <button type="button" className={group.extras.length ? "pkg-row coupon-row has-extra" : "pkg-row coupon-row"} aria-label={t("ซื้อ {{value0}}", { value0: t(base.name) })} onClick={() => onBuy(base)}>
@@ -168,12 +195,12 @@ export function CouponPacks({ coupons, onBuy, page = "fitness", discount }: { co
 
 // The 12-month hero card of "เลือกแพ็กเกจ" (catalog metadata featured / badge / perks / months): the price
 // with the monthly average, the perks as a checklist and the green "เลือกแพ็กเกจนี้", its Extra below.
-function FeaturedPlan({ group, page, discount, onSelect }: { group: PackageGroup<ContentItem>; page: string; discount?: ActiveDiscount | null; onSelect: (item: ContentItem) => void }) {
+function FeaturedPlan({ group, page, discount, onSelect }: { group: PackageGroup<ContentItem>; page: string; discount?: MemberDiscount | null; onSelect: (item: ContentItem) => void }) {
   const base = group.base;
   const meta = parseMeta(base.metadata);
   const months = numberMeta(base, "months");
   const perks = Array.isArray(meta.perks) ? meta.perks.filter((perk): perk is string => typeof perk === "string" && Boolean(perk.trim())) : [];
-  const priced = priceFor(base.price, page, discount);
+  const priced = priceFor(base, page, discount);
   return (
     <div className="pkg-block featured">
       <article className="plan-card">
@@ -197,7 +224,7 @@ function FeaturedPlan({ group, page, discount, onSelect }: { group: PackageGroup
 // Coupon packs as cards (PPA app analysis V2, item 1): the number of vouchers in large type, "10 ใบ /
 // 2 เดือน", the price with the daily average, a green [+] that opens payment at once, BEST SELLER and
 // the Extra bundles below.
-export function CouponCards({ coupons, onBuy, page = "fitness", discount }: { coupons: Coupon[]; onBuy: (coupon: Coupon) => void; page?: string; discount?: ActiveDiscount | null }) {
+export function CouponCards({ coupons, onBuy, page = "fitness", discount }: { coupons: Coupon[]; onBuy: (coupon: Coupon) => void; page?: string; discount?: MemberDiscount | null }) {
   const groups = groupPackages(coupons.filter((coupon) => parseMeta(coupon.metadata).tab === "coupon" && pageOf(coupon) === page));
   if (!groups.length) return <Empty text={t("ยังไม่มีคูปองเปิดจำหน่าย")} />;
   return (
@@ -206,7 +233,7 @@ export function CouponCards({ coupons, onBuy, page = "fitness", discount }: { co
         const base = group.base;
         const meta = parseMeta(base.metadata);
         const uses = Number(base.totalUses || 0);
-        const priced = priceFor(base.price, page, discount);
+        const priced = priceFor(base, page, discount);
         return (
           <div className="pkg-block" key={group.key}>
             <div className={group.extras.length ? "coupon-pack has-extra" : "coupon-pack"}>
@@ -215,6 +242,7 @@ export function CouponCards({ coupons, onBuy, page = "fitness", discount }: { co
               <span className="cp-info">
                 <b>{t("{{value0}} ใบ / {{value1}}", { value0: uses, value1: validityText(base.validityDays) })}</b>
                 <small>{t("{{value0}} ฿ · เฉลี่ย {{value1}} ฿/วัน", { value0: money(priced.price), value1: money(perUnit(priced.price, uses)) })}{priced.original ? <s>{money(priced.original)} ฿</s> : null}</small>
+                <small className="cp-share">{shareText(shareLimitOf(base.metadata))}</small>
               </span>
               <button type="button" className="cp-add" aria-label={t("ซื้อ {{value0}}", { value0: t(base.name) })} onClick={() => onBuy(base)}>+</button>
             </div>
@@ -243,7 +271,7 @@ export function CouponUsageInfo({ coupons, page = "fitness", renewalPrice }: { c
             <h2>{t("ข้อมูลการใช้งานคูปอง")}</h2>
             <ul className="plans-info">
               <li>{t("คูปอง 1 ใบ ใช้เข้าใช้บริการได้ 1 ครั้ง")}</li>
-              <li>{t("แชร์ได้ 1 ใบต่อเพื่อน 1 คน: เพื่อนใช้ 1 ใบเข้าใช้บริการพร้อมคุณ แจ้งเจ้าหน้าที่ที่เคาน์เตอร์")}</li>
+              <li>{t("แชร์ได้ตามที่ระบุในแต่ละแพ็ก (เช่น แชร์ได้ 2 คน): มาพร้อมกัน เจ้าหน้าที่สแกน QR ของคุณครั้งเดียวแล้วเลือกจำนวนคน ใช้ 1 ใบต่อคน")}</li>
               <li>{t("เปิด QR ในหน้าสแกน › คูปอง แล้วให้เจ้าหน้าที่สแกน ระบบหัก 1 ใบต่อการสแกน · QR เปลี่ยนทุก 20 วินาที")}</li>
               {lasts ? <li>{t("อายุคูปองนับจากวันที่ซื้อ: {{value0}}", { value0: lasts })}</li> : null}
               <li>{renewalPrice ? t("หมดอายุแล้วยังมีใบเหลือ ต่ออายุได้ภายใน 30 วันที่แท็บต่ออายุ ({{value0}} ฿ ต่อ 1 เดือน จำนวนใบคงเดิม)", { value0: money(renewalPrice) }) : t("หมดอายุแล้วยังมีใบเหลือ ต่ออายุได้ภายใน 30 วันที่แท็บต่ออายุ จำนวนใบคงเดิม")}</li>
@@ -256,11 +284,11 @@ export function CouponUsageInfo({ coupons, page = "fitness", renewalPrice }: { c
   );
 }
 
-function CouponTab({ couponStore, onBuyCoupon, page, discount, renewalPrice, cards = false }: { couponStore: Coupon[]; onBuyCoupon: (coupon: Coupon) => void; page: PlanPage; discount?: ActiveDiscount | null; renewalPrice?: number; cards?: boolean }) {
+function CouponTab({ couponStore, onBuyCoupon, page, discount, renewalPrice, cards = false }: { couponStore: Coupon[]; onBuyCoupon: (coupon: Coupon) => void; page: PlanPage; discount?: MemberDiscount | null; renewalPrice?: number; cards?: boolean }) {
   return (
     <>
       <h2 className="plans-subtitle">{page === "swim" ? t("คูปอง (Swim)") : t("คูปอง (Fitness)")}</h2>
-      <div className="share-note">{t("🤝 คูปอง 1 ใบ สามารถแชร์ให้เพื่อนได้ 1 คน")}</div>
+      <div className="share-note">{t("🤝 คูปองแชร์กับเพื่อนหรือครอบครัวได้ตามจำนวนคนของแต่ละแพ็ก · มาพร้อมกันสแกนครั้งเดียว ใช้ 1 ใบต่อคน")}</div>
       {cards
         ? <CouponCards coupons={couponStore} onBuy={onBuyCoupon} page={page} discount={discount} />
         : <CouponPacks coupons={couponStore} onBuy={onBuyCoupon} page={page} discount={discount} />}
@@ -277,7 +305,10 @@ function activeMembershipOf(memberships: Membership[], now: number) {
 
 function PausePanel({ option, data, now, busy, onRequestPause }: { option?: ContentItem; data: PlansData; now: number; busy: boolean; onRequestPause: Props["onRequestPause"] }) {
   const today = bangkokToday(now);
-  const [startDate, setStartDate] = useState(today);
+  // Freeze (สัญญาสมัครสมาชิก ข้อ 3.2): asked at least 7 days ahead (the option's leadDays).
+  const leadDays = option ? numberMeta(option, "leadDays") || PAUSE_MIN_LEAD_DAYS : PAUSE_MIN_LEAD_DAYS;
+  const startWindow = pauseStartWindow(today, leadDays);
+  const [startDate, setStartDate] = useState(startWindow.earliest);
   const [days, setDays] = useState(30);
   if (!option) return <Empty text={t("ยังไม่เปิดให้ขอพักการใช้งานแพ็กเกจ")} />;
   const dayChoices = pauseDayChoices(numberMeta(option, "maxDays") || undefined);
@@ -289,17 +320,17 @@ function PausePanel({ option, data, now, busy, onRequestPause }: { option?: Cont
   const upcoming = pauses.find((pause) => wallClockTime(pause.startsAt) > now);
   const pending = membership ? data.pendingPayments.some((payment) => payment.itemType === "membership_pause" && String(payment.refId) === String(membership.id)) : false;
   const remaining = Math.max(0, allowed - pauses.length);
-  const reason = !membership ? t("ต้องมีแพ็กเกจ 6 หรือ 12 เดือนที่ใช้งานอยู่") : !allowed ? t("แพ็กเกจนี้ไม่รองรับการพักการใช้งาน") : !remaining ? t("แพ็กเกจนี้ใช้สิทธิ์พักการใช้งานครบแล้ว") : pending ? t("มีคำขอพักการใช้งานรอยืนยันการชำระเงิน") : "";
-  const maxStart = addCalendarDays(today, PAUSE_LEAD_DAYS);
-  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(startDate) && startDate >= today && startDate <= maxStart;
+  const reason = !membership ? t("ต้องมีแพ็กเกจรายปี (12 เดือน) ที่ใช้งานอยู่") : !allowed ? t("พักได้เฉพาะสมาชิกรายปี (12 เดือน)") : !remaining ? t("แพ็กเกจนี้ใช้สิทธิ์พักการใช้งานครบแล้ว") : pending ? t("มีคำขอพักการใช้งานรอยืนยันการชำระเงิน") : "";
+  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(startDate) && startDate >= startWindow.earliest && startDate <= startWindow.latest;
   return (
     <>
       <div className="renew-card">
         <b>{t("{{value0}} · {{value1}} ฿/ครั้ง", { value0: t(option.title), value1: money(option.price) })}</b>
         {option.subtitle ? <p>{t(option.subtitle)}</p> : null}
       </div>
-      <div className="info-row"><span>{t("📦 แพ็กเกจ 6 เดือน")}</span><b>{t("หยุดได้ {{value0}} ครั้ง", { value0: 1 })}</b></div>
-      <div className="info-row"><span>{t("📦 แพ็กเกจรายปี (12 เดือน)")}</span><b>{t("หยุดได้ {{value0}} ครั้ง", { value0: 2 })}</b></div>
+      <div className="info-row"><span>{t("📦 แพ็กเกจรายปี (12 เดือน)")}</span><b>{t("หยุดได้ {{value0}} ครั้ง", { value0: 1 })}</b></div>
+      <div className="info-row"><span>{t("⏱️ พักได้ไม่เกิน")}</span><b>{t("{{value0}} วัน", { value0: dayChoices[dayChoices.length - 1] })}</b></div>
+      <div className="info-row"><span>{t("📅 แจ้งล่วงหน้าอย่างน้อย")}</span><b>{t("{{value0}} วัน", { value0: leadDays })}</b></div>
       {membership ? (
         <div className="renew-status">
           <b>{t(membership.planName)}</b>
@@ -310,7 +341,7 @@ function PausePanel({ option, data, now, busy, onRequestPause }: { option?: Cont
       ) : null}
       {reason ? <p className="renew-note">{reason}</p> : (
         <div className="renew-form">
-          <label className="field">{t("วันเริ่มพัก")}<input type="date" min={today} max={maxStart} value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
+          <label className="field">{t("วันเริ่มพัก")}<input type="date" min={startWindow.earliest} max={startWindow.latest} value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
           <label className="field">{t("จำนวนวันที่พัก")}<select value={selectedDays} onChange={(event) => setDays(Number(event.target.value))}>{dayChoices.map((value) => <option key={value} value={value}>{t("{{value0}} วัน", { value0: value })}</option>)}</select></label>
           <p className="renew-preview">{t("กลับมาใช้ได้ {{value0}} · วันหมดอายุเลื่อนออกไป {{value1}} วัน", { value0: validStart ? formatDate(`${addCalendarDays(startDate, selectedDays)} 00:00:00`) : "-", value1: selectedDays })}</p>
         </div>
@@ -379,7 +410,8 @@ type Props = {
   // ต่ออายุ) from สมาชิกของฉัน › แพ็กเกจของฉัน and the rich menu.
   variant?: "page" | "choose";
   // The weekly discount the member claimed (Promotion): prices show it, checkout charges it.
-  discount?: ActiveDiscount | null;
+  discount?: MemberDiscount | null;
+  staffToggle?: StaffToggle | null;
   onTab: (tab: PlanTab) => void;
   contentItems: ContentItem[];
   couponStore: Coupon[];
@@ -405,7 +437,9 @@ function catalogOf(props: Props, page: string) {
   return { monthly: groupPackages(byTab("membership_plan", "monthly")), time: groupPackages(byTab("time_pass", "time")), renewalPrice: renewal ? Number(renewal.price) : undefined };
 }
 
-function DealBanner({ discount }: { discount: ActiveDiscount }) {
+function DealBanner({ discount }: { discount: MemberDiscount }) {
+  // The staff discount shows as its switch (StaffDiscountSwitch).
+  if (discount.staff) return null;
   return <div className="deal-banner" role="note">🏷️ {t("ส่วนลด {{value0}}% ของสัปดาห์นี้ใช้อยู่ · ราคาที่แสดงลดแล้ว ถึง {{value1}}", { value0: discount.percent, value1: formatDate(`${discount.until} 23:59:00`) })}</div>;
 }
 
@@ -429,6 +463,7 @@ function ChoosePackageScreen(props: Props) {
         ))}
       </div>
       {discount && tab !== "renew" ? <DealBanner discount={discount} /> : null}
+      {props.staffToggle && props.staffToggle.scope.includes(page) && tab !== "renew" ? <StaffDiscountSwitch toggle={props.staffToggle} /> : null}
       {tab === "monthly" ? (
         <>
           {featured ? <FeaturedPlan group={featured} page={page} discount={discount} onSelect={props.onSelectContent} /> : null}
@@ -467,6 +502,7 @@ export function PackagePlansScreen(props: Props) {
     <div className="page plans-page">
       <Top title={props.title || (page === "swim" ? t("Swim") : t("Fitness"))} icon={page === "swim" ? "🏊" : "💪"} onBack={props.onBack} />
       {discount && tab !== "renew" ? <DealBanner discount={discount} /> : null}
+      {props.staffToggle && props.staffToggle.scope.includes(page) && tab !== "renew" ? <StaffDiscountSwitch toggle={props.staffToggle} /> : null}
       {tab === "renew" ? (
         <button type="button" className="renew-back" onClick={() => props.onTab("package")}>‹ {t("กลับไปที่แพ็กเกจ")}</button>
       ) : (
@@ -482,14 +518,14 @@ export function PackagePlansScreen(props: Props) {
           {time.length ? time.map((group) => <PackageBlock key={group.key} kind="time" page={page} discount={discount} group={group} onSelect={props.onSelectContent} />) : <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />}
           <div className="plans-label">{t("MONTHLY · รายเดือน")}</div>
           {monthly.length ? monthly.map((group) => <PackageBlock key={group.key} kind="monthly" page={page} discount={discount} group={group} onSelect={props.onSelectContent} />) : <Empty text={t("ยังไม่มีแพ็กเกจเปิดจำหน่าย")} />}
-          <p className="slot-footnote">{page === "swim" ? t("แตะแพ็กเกจเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาแพ็กเกจรวม Fitness หรือ Hyrox") : t("แตะแพ็กเกจเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาแพ็กเกจรวม Swim หรือ Hyrox")}</p>
+          <p className="slot-footnote">{page === "swim" ? t("แตะแพ็กเกจเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาแพ็กเกจรวม Fitness") : t("แตะแพ็กเกจเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาแพ็กเกจรวม Swim หรือ CrossFit")}</p>
           {renewLink}
         </>
       ) : null}
       {tab === "coupon" ? (
         <>
           <CouponTab couponStore={props.couponStore} onBuyCoupon={props.onBuyCoupon} page={page} discount={discount} renewalPrice={renewalPrice} />
-          <p className="slot-footnote">{page === "swim" ? t("แตะคูปองเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาคูปองรวม Fitness หรือ Hyrox") : t("แตะคูปองเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาคูปองรวม Swim หรือ Hyrox")}</p>
+          <p className="slot-footnote">{page === "swim" ? t("แตะคูปองเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาคูปองรวม Fitness หรือ CrossFit") : t("แตะคูปองเพื่อชำระเงินทันที · กด Extra เพื่อดูราคาคูปองรวม Swim หรือ CrossFit")}</p>
           {renewLink}
         </>
       ) : null}

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { assertAdminRequest, getAdminIdentity, adminSessionCookieName } from "@/lib/admin-auth";
 import { pool, query } from "@/lib/db";
 import { notWalkIn } from "@/lib/walk-in";
+import { phoneDigits, phoneDigitsSql } from "@/lib/member-search";
 import { parseJsonBody, secureResponse, validationErrorResponse } from "@/lib/security";
 
 const memberSelect = "SELECT u.id, u.display_name displayName, u.member_code memberCode, u.phone, u.email, u.status, u.created_at createdAt, u.pdpa_accepted_at pdpaAcceptedAt, u.pdpa_version pdpaVersion, COALESCE(w.balance, 0) balance FROM users u LEFT JOIN wallet_accounts w ON w.user_id = u.id";
@@ -25,12 +26,19 @@ export async function GET(req: NextRequest) {
     const history = await query<{ id: number }>(
       "SELECT l.id, l.kind, l.amount, l.note, l.created_at createdAt, l.ref_type refType, s.display_name staffName, JSON_UNQUOTE(JSON_EXTRACT(a.metadata, '$.before')) balanceBefore, JSON_UNQUOTE(JSON_EXTRACT(a.metadata, '$.after')) balanceAfter FROM wallet_ledger l LEFT JOIN admin_audit_logs a ON l.ref_type = 'admin_credit' AND a.id = l.ref_id LEFT JOIN admin_staff s ON s.id = a.staff_id WHERE l.user_id = ?" + (before ? " AND l.id < ?" : "") + " ORDER BY l.id DESC LIMIT 31", before ? [Number(id), Number(before)] : [Number(id)],
     );
-    return secureResponse(NextResponse.json({ member, history: history.slice(0, 30), nextCursor: history.length > 30 ? history[29].id : null }));
+    // Visit history (เพิ่มเติม 9 "ประวัติการเข้าใช้งาน") and the agreements signed (printable), with the first page.
+    const [visits, contracts] = before ? [undefined, undefined] : await Promise.all([
+      query("SELECT v.id, v.purpose, v.title, v.created_at createdAt, s.display_name staffName FROM member_visits v LEFT JOIN admin_staff s ON s.id = v.staff_id WHERE v.user_id = ? ORDER BY v.id DESC LIMIT 30", [Number(id)]),
+      query("SELECT mc.id, mc.kind, mc.item_name itemName, mc.amount, mc.accepted_at acceptedAt, p.payment_no paymentNo, p.status paymentStatus FROM member_contracts mc LEFT JOIN payments p ON p.id = mc.payment_id WHERE mc.user_id = ? ORDER BY mc.id DESC LIMIT 20", [Number(id)]),
+    ]);
+    return secureResponse(NextResponse.json({ member, history: history.slice(0, 30), nextCursor: history.length > 30 ? history[29].id : null, ...(visits ? { visits, contracts } : {}) }));
   }
   const search = (req.nextUrl.searchParams.get("search") || "").trim().slice(0, 160);
   const page = Number(req.nextUrl.searchParams.get("page") || 1);
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return secureResponse(NextResponse.json({ message: "Invalid page" }, { status: 400 }));
-  const rows = await query(`${memberSelect} WHERE ${notWalkIn()} AND (? = '' OR LOCATE(?, u.display_name) > 0 OR LOCATE(?, u.member_code) > 0 OR LOCATE(?, COALESCE(u.phone, '')) > 0 OR LOCATE(?, COALESCE(u.email, '')) > 0) ORDER BY u.id DESC LIMIT 51 OFFSET ${(page - 1) * 50}`, [search, search, search, search, search]);
+  // จัดการสมาชิก 4.1: a phone number is found however it was typed ("081-234 5678", "0812345678", "+66 81 …").
+  const digits = phoneDigits(search);
+  const rows = await query(`${memberSelect} WHERE ${notWalkIn()} AND (? = '' OR LOCATE(?, u.display_name) > 0 OR LOCATE(?, u.member_code) > 0 OR LOCATE(?, COALESCE(u.phone, '')) > 0 OR LOCATE(?, COALESCE(u.email, '')) > 0 OR (? <> '' AND LOCATE(?, ${phoneDigitsSql()}) > 0)) ORDER BY u.id DESC LIMIT 51 OFFSET ${(page - 1) * 50}`, [search, search, search, search, search, digits, digits]);
   return secureResponse(NextResponse.json({ members: rows.slice(0, 50), hasMore: rows.length > 50 }));
 }
 

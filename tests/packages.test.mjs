@@ -145,7 +145,7 @@ test("catalog snapshots plan months and time-pass days from metadata", async () 
   };
   const catalog = load("lib/payment-catalog.ts", { "@/lib/db": { query: async (sql, params) => { seen.push(sql); return rows[params[0]] ? [rows[params[0]]] : []; } } });
   const plan = await catalog.resolvePaymentItem({ contentId: 1 });
-  assert.deepEqual(plan, { amount: 19200, itemName: "Fitness (12 เดือน)", itemType: "membership", contentId: 1, grant: { months: 12, services: ["fitness"], pausesAllowed: 2 }, scope: "fitness", memberOnly: false });
+  assert.deepEqual(plan, { amount: 19200, itemName: "Fitness (12 เดือน)", itemType: "membership", contentId: 1, grant: { months: 12, services: ["fitness"], pausesAllowed: 2 }, scope: "fitness", memberOnly: false, prices: { price: 19200, promoPrice: undefined, promoFrom: undefined, promoUntil: undefined } });
   const pass = await catalog.resolvePaymentItem({ contentId: 2 });
   assert.equal(pass.itemType, "time_pass");
   assert.deepEqual(pass.grant, { days: 1, uses: 1, services: ["fitness"] });
@@ -229,7 +229,7 @@ test("wallet coupon purchase links the payment and records the purchased quantit
   const response = await route.POST(new Request("http://localhost/api/coupons/buy", { method: "POST" }));
   assert.equal(response.status, 200);
   const payment = conn.statements.find(([sql]) => sql.startsWith("INSERT INTO payments"));
-  assert.deepEqual(JSON.parse(payment[1].find((value) => typeof value === "string" && value.startsWith("{"))), { itemName: "คูปอง Fitness 10 ใบ", itemType: "coupon", couponId: 3, totalUses: 10, validityDays: 60 });
+  assert.deepEqual(JSON.parse(payment[1].find((value) => typeof value === "string" && value.startsWith("{"))), { itemName: "คูปอง Fitness 10 ใบ", itemType: "coupon", couponId: 3, totalUses: 10, validityDays: 60, pricing: "regular" });
   const [couponSql, couponParams] = conn.statements.find(([sql]) => sql.includes("INSERT INTO user_coupons"));
   assert.match(couponSql, /total_uses, payment_id/);
   assert.deepEqual(couponParams, [2, 3, 10, 77, 10, 60]);
@@ -250,39 +250,44 @@ function renewalConnection({ membership = {}, pauses = [], coupon = null, pendin
 
 const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-test("pause rules cap 60 days, block past or post-expiry starts and enforce the allowed count", async () => {
+test("pause rules cap 60 days, need 7 days' notice, block past or post-expiry starts and enforce the allowed count", async () => {
   const renewals = load("lib/renewals.ts", { "@/lib/db": { query: async () => [] } });
   const today = "2026-11-01";
-  const request = { userId: 2, membershipId: 5, startDate: "2026-11-05", days: 30, today };
+  const request = { userId: 2, membershipId: 5, startDate: "2026-11-10", days: 30, today };
   const rejects = async (input, options, message) => {
     await assert.rejects(renewals.checkPauseRequest(renewalConnection(options), input), (error) => error instanceof renewals.RenewalError && error.status === 409, message);
   };
   await rejects({ ...request, days: 61 }, {}, "more than 60 days");
   await rejects({ ...request, days: 0 }, {}, "zero days");
   await rejects({ ...request, startDate: "2026-10-31" }, {}, "start in the past");
-  await rejects({ ...request, startDate: "2026-12-02" }, {}, "start more than 30 days ahead");
+  await rejects({ ...request, startDate: "2026-11-05" }, {}, "less than 7 days' notice (Freeze, contract 3.2)");
+  await rejects({ ...request, startDate: "2027-01-01" }, {}, "start more than 60 days ahead");
   await rejects({ ...request, startDate: "2026-02-30" }, {}, "impossible date");
   await rejects(request, { membership: { startsBeforeEnd: 0 } }, "start after expiry");
   await rejects(request, { membership: { status: "expired" } }, "inactive membership");
   await rejects(request, { membership: { metadata: '{"months":6,"pausesAllowed":1}' }, pauses: [{ isOverlap: 0 }] }, "6-month plan already paused once");
   await rejects(request, { membership: { metadata: '{"months":1}' } }, "monthly plan cannot pause");
   await rejects(request, { pauses: [{ isOverlap: 1 }] }, "overlapping pause");
+  await rejects(request, { membership: { metadata: '{"months":12}' }, pauses: [{ isOverlap: 0 }] }, "a yearly plan pauses once");
   await assert.rejects(renewals.checkPauseRequest(recordingConnection((sql) => (sql.includes("FROM memberships") ? [[]] : undefined)), request), (error) => error.status === 404);
 
-  assert.deepEqual(await renewals.checkPauseRequest(renewalConnection({ pauses: [{ isOverlap: 0 }] }), request), { startsAt: "2026-11-05 00:00:00", endsAt: "2026-12-05 00:00:00" });
+  assert.deepEqual(await renewals.checkPauseRequest(renewalConnection({ pauses: [{ isOverlap: 0 }] }), request), { startsAt: "2026-11-10 00:00:00", endsAt: "2026-12-10 00:00:00" });
+  assert.deepEqual(await renewals.checkPauseRequest(renewalConnection(), { ...request, startDate: "2026-11-05", leadDays: 3 }), { startsAt: "2026-11-05 00:00:00", endsAt: "2026-12-05 00:00:00" }, "the pause option sets its own notice");
+  assert.deepEqual(await renewals.checkPauseRequest(renewalConnection(), { ...request, startDate: "2026-12-31" }), { startsAt: "2026-12-31 00:00:00", endsAt: "2027-01-30 00:00:00" }, "up to 60 days ahead");
   const late = await renewals.checkPauseRequest(renewalConnection(), { ...request, startDate: "2026-10-28" }, { enforceLeadTime: false });
   assert.equal(late.startsAt, "2026-10-28 00:00:00", "staff approval after the requested start still applies the requested window");
-  assert.equal(renewals.pausesAllowedFor({}, "2026-01-01 00:00:00", "2027-01-01 00:00:00"), 2);
-  assert.equal(renewals.pausesAllowedFor({}, "2026-01-01 00:00:00", "2026-07-01 00:00:00"), 1);
+  assert.equal(renewals.pausesAllowedFor({}, "2026-01-01 00:00:00", "2027-01-01 00:00:00"), 1, "yearly: once");
+  assert.equal(renewals.pausesAllowedFor({}, "2026-01-01 00:00:00", "2026-07-01 00:00:00"), 0, "6 months: never");
+  assert.equal(renewals.pausesAllowedFor({ months: 12 }, "2026-01-01 00:00:00", "2026-02-01 00:00:00"), 1, "the plan's months win over the dates");
   assert.equal(renewals.pausesAllowedFor({ pausesAllowed: 0, months: 12 }, "2026-01-01 00:00:00", "2027-01-01 00:00:00"), 0);
 });
 
 test("pause extends membership end by the paused days", async () => {
   const renewals = load("lib/renewals.ts", { "@/lib/db": { query: async () => [] } });
   const conn = renewalConnection();
-  await renewals.applyMembershipPause(conn, { userId: 2, membershipId: 5, startDate: "2026-11-05", days: 30, paymentId: 88, today: "2026-11-01" });
+  await renewals.applyMembershipPause(conn, { userId: 2, membershipId: 5, startDate: "2026-11-10", days: 30, paymentId: 88, today: "2026-11-01" });
   const insert = conn.statements.find(([sql]) => sql.includes("INSERT INTO membership_pauses"));
-  assert.deepEqual(insert[1], [5, 2, 88, "2026-11-05 00:00:00", "2026-12-05 00:00:00", 30]);
+  assert.deepEqual(insert[1], [5, 2, 88, "2026-11-10 00:00:00", "2026-12-10 00:00:00", 30]);
   const update = conn.statements.find(([sql]) => sql.startsWith("UPDATE memberships"));
   assert.match(update[0], /ends_at = DATE_ADD\(ends_at, INTERVAL \? DAY\)/);
   assert.deepEqual(update[1], [30, 5, 2]);
@@ -322,7 +327,7 @@ function renewalRoute(file, body, conn) {
 
 test("pause request with insufficient wallet rolls back without a pause", async () => {
   const { bangkokToday } = load("lib/court-availability.ts");
-  const startDate = addDays(bangkokToday(), 2);
+  const startDate = addDays(bangkokToday(), 10);
   const conn = renewalConnection({ balance: 100 });
   const route = renewalRoute("app/api/memberships/pause/route.ts", { membershipId: 5, startDate, days: 30, method: "wallet" }, conn);
   const response = await route.POST(new Request("http://localhost/api/memberships/pause", { method: "POST" }));
@@ -346,7 +351,7 @@ test("pause request with insufficient wallet rolls back without a pause", async 
 test("duplicate pending pause or renewal request is rejected", async () => {
   const { bangkokToday } = load("lib/court-availability.ts");
   const pauseConn = renewalConnection({ pending: [{ id: 70 }] });
-  const pause = await renewalRoute("app/api/memberships/pause/route.ts", { membershipId: 5, startDate: addDays(bangkokToday(), 1), days: 15, method: "promptpay" }, pauseConn).POST(new Request("http://localhost/api/memberships/pause", { method: "POST" }));
+  const pause = await renewalRoute("app/api/memberships/pause/route.ts", { membershipId: 5, startDate: addDays(bangkokToday(), 10), days: 15, method: "promptpay" }, pauseConn).POST(new Request("http://localhost/api/memberships/pause", { method: "POST" }));
   assert.equal(pause.status, 409);
   assert.equal(pauseConn.statements.some(([sql]) => sql.startsWith("INSERT INTO payments")), false);
   const [pendingSql, pendingParams] = pauseConn.statements.find(([sql]) => sql.includes("FROM payments"));
@@ -512,23 +517,36 @@ test("bootstrap returns coupon purchase date, total uses and new datasets", asyn
   for (const [sql, params] of seen) if (!/FROM sports|FROM trainers|FROM app_content_items/.test(sql)) assert.ok(params?.includes(2), `user scoped: ${sql.slice(0, 50)}`);
 });
 
+// The coupon admin route as a manager uses it (changes apply at once; staff below manager level wait
+// for approval: tests/backoffice.test.mjs). Every statement lands in `seen`.
+function couponAdminMocks(input, seen, { roleLevel = 100 } = {}) {
+  const conn = recordingConnection((sql, params) => {
+    seen.push([sql, params]);
+    if (sql.includes("FROM coupons WHERE id = ? FOR UPDATE")) return [[{ id: 4, code: "FIT-COUPON-120", name: "คูปอง Fitness 120 ใบ", category: "fitness", price: 11000, totalUses: 120, validityDays: 365, active: 1, sortOrder: 10, metadata: "{}" }]];
+    return undefined;
+  });
+  return {
+    conn,
+    mocks: {
+      "@/lib/admin-auth": { assertAdminRequest: async () => null, adminSessionCookieName: () => "ppa_admin", getAdminIdentity: async () => ({ id: 7, username: "manager", roleKey: "manager", roleLevel, permissions: ["*"] }), isApprover: (admin) => admin.roleLevel >= 70 },
+      "@/lib/security": { parseJsonBody: async () => input, validationErrorResponse: () => Response.json({}, { status: 400 }) },
+      "@/lib/db": { query: async (sql, params) => { seen.push([sql, params]); return []; }, pool: { getConnection: async () => conn } },
+    },
+  };
+}
+
 test("coupon admin persists sort order and metadata", async () => {
   const seen = [];
   const body = { code: "FIT-COUPON-10", name: "คูปอง Fitness 10 ใบ", category: "fitness", price: 1600, totalUses: 10, validityDays: 60, active: true, sortOrder: 15, metadata: { tab: "coupon", group: "c10", variant: "base", badge: "BEST SELLER" } };
-  const mocks = (input) => ({
-    "@/lib/admin-auth": { assertAdminRequest: async () => null },
-    "@/lib/security": { parseJsonBody: async () => input, validationErrorResponse: () => Response.json({}, { status: 400 }) },
-    "@/lib/db": { query: async (sql, params) => { seen.push([sql, params]); return []; } },
-  });
   const { NextRequest } = require("next/server");
-  await load("app/api/admin/coupons/route.ts", mocks(body)).POST(new NextRequest("http://localhost/api/admin/coupons", { method: "POST" }));
+  await load("app/api/admin/coupons/route.ts", couponAdminMocks(body, seen).mocks).POST(new NextRequest("http://localhost/api/admin/coupons", { method: "POST" }));
   const [insertSql, insertParams] = seen.find(([sql]) => sql.startsWith("INSERT INTO coupons"));
   assert.match(insertSql, /sort_order, metadata/);
-  assert.deepEqual(insertParams.slice(-2), [15, JSON.stringify(body.metadata)]);
-  await load("app/api/admin/coupons/route.ts", mocks({ ...body, id: 4, sortOrder: 20 })).PUT(new NextRequest("http://localhost/api/admin/coupons", { method: "PUT" }));
+  assert.deepEqual(insertParams.slice(7, 9), [15, JSON.stringify(body.metadata)]);
+  await load("app/api/admin/coupons/route.ts", couponAdminMocks({ ...body, id: 4, sortOrder: 20 }, seen).mocks).PUT(new NextRequest("http://localhost/api/admin/coupons", { method: "PUT" }));
   const [updateSql, updateParams] = seen.find(([sql]) => sql.startsWith("UPDATE coupons SET code"));
   assert.match(updateSql, /sort_order = COALESCE\(\?, sort_order\), metadata = COALESCE\(\?, metadata\)/);
-  assert.deepEqual(updateParams.slice(-3), [20, JSON.stringify(body.metadata), 4]);
+  assert.deepEqual([updateParams[7], updateParams[8], updateParams.at(-1)], [20, JSON.stringify(body.metadata), 4]);
   assert.match(seen.find(([sql]) => sql.startsWith("SELECT id, code"))[0], /sort_order sortOrder, CAST\(metadata AS CHAR\) metadata/);
 });
 
@@ -653,16 +671,12 @@ test("editing a coupon without catalog fields keeps its package-page metadata an
   assert.match(readFileSync("app/AdminConsole/page.tsx", "utf8"), /validity_days validityDays, active, sort_order sortOrder, CAST\(metadata AS CHAR\) metadata FROM coupons/, "AdminConsole loads coupon metadata so edits round-trip");
   const seen = [];
   const body = { id: 4, code: "FIT-COUPON-120", name: "คูปอง Fitness 120 ใบ", category: "fitness", price: 11000, totalUses: 120, validityDays: 365, active: true };
-  const route = load("app/api/admin/coupons/route.ts", {
-    "@/lib/admin-auth": { assertAdminRequest: async () => null },
-    "@/lib/security": { parseJsonBody: async () => body, validationErrorResponse: () => Response.json({}, { status: 400 }) },
-    "@/lib/db": { query: async (sql, params) => { seen.push([sql, params]); return []; } },
-  });
+  const route = load("app/api/admin/coupons/route.ts", couponAdminMocks(body, seen).mocks);
   const { NextRequest } = require("next/server");
   await route.PUT(new NextRequest("http://localhost/api/admin/coupons", { method: "PUT" }));
   const [sql, params] = seen.find(([statement]) => statement.startsWith("UPDATE coupons SET code"));
   assert.match(sql, /sort_order = COALESCE\(\?, sort_order\), metadata = COALESCE\(\?, metadata\)/);
-  assert.deepEqual(params.slice(-3), [null, null, 4], "absent fields leave the stored values untouched");
+  assert.deepEqual([params[7], params[8], params.at(-1)], [null, null, 4], "absent fields leave the stored values untouched");
 });
 
 test("a retried wallet checkout replays the first result instead of charging twice", async () => {
@@ -718,7 +732,7 @@ test("package, coupon and top-up checkouts are idempotent per request id", async
   const payments = load("app/api/payments/route.ts", {
     "@/lib/auth": auth,
     "@/lib/booking-rules": { expirePendingBookings: async () => {} },
-    "@/lib/security": security({ contentId: 3, method: "wallet", requestId: "req-pay-0001" }),
+    "@/lib/security": security({ contentId: 3, method: "wallet", requestId: "req-pay-0001", contractId: 5 }),
     "@/lib/payment-catalog": { resolvePaymentItem: async () => ({ amount: 2000, itemName: "Fitness 1 เดือน", itemType: "membership", contentId: 3, grant: { months: 1 } }) },
     "@/lib/db": { query: async () => [], createPublicId: (prefix) => `${prefix}NEW`, pool: { getConnection: async () => paymentsConn } },
   });

@@ -1238,3 +1238,243 @@ SELECT 'zeroline',
   r.id
 FROM admin_roles r
 WHERE r.code = 'super_admin';
+
+-- =====================================================================================================
+-- Release 2026-12-19: ระบบหลังบ้าน (back-office revisions) and the prices of the GYMNOS brochure.
+-- Additive only (nullable or defaulted columns, new tables, insert-only seeds); one-time data changes run
+-- once behind the markers backoffice-2026-12-v1 and gymnos-brochure-2026-12, and each one only touches
+-- rows that still carry the values an earlier release seeded, so edits made in AdminConsole are kept.
+-- =====================================================================================================
+
+-- Prices: the regular price and an optional promotion price (GYMNOS brochure "ปกติ / โปรโมชัน"). The
+-- promotion price is what members pay from promo_from to promo_until (an empty date is open-ended); the
+-- regular price is shown struck through, and the payment records which price was paid (lib/pricing.ts).
+ALTER TABLE app_content_items ADD COLUMN IF NOT EXISTS promo_price DECIMAL(10,2) NULL AFTER price;
+ALTER TABLE app_content_items ADD COLUMN IF NOT EXISTS promo_from DATE NULL AFTER promo_price;
+ALTER TABLE app_content_items ADD COLUMN IF NOT EXISTS promo_until DATE NULL AFTER promo_from;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS promo_price DECIMAL(10,2) NULL AFTER price;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS promo_from DATE NULL AFTER promo_price;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS promo_until DATE NULL AFTER promo_from;
+-- Court promotion rates (ระบบจอง 2.6), per sport and per court; a court's own promotion wins, like its
+-- rates. An empty promotion rate keeps that period (day or night) at its regular rate.
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS promo_rate DECIMAL(10,2) NULL AFTER night_rate;
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS promo_night_rate DECIMAL(10,2) NULL AFTER promo_rate;
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS promo_from DATE NULL AFTER promo_night_rate;
+ALTER TABLE sports ADD COLUMN IF NOT EXISTS promo_until DATE NULL AFTER promo_from;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS promo_rate DECIMAL(10,2) NULL AFTER night_rate;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS promo_night_rate DECIMAL(10,2) NULL AFTER promo_rate;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS promo_from DATE NULL AFTER promo_night_rate;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS promo_until DATE NULL AFTER promo_from;
+
+-- Courts (ระบบจอง 2.1–2.2): is_public = shown and bookable in the member app (off = counter only), and
+-- the note members read while a court is closed for maintenance ("ซ่อมพื้นสนาม ถึง 20 ธ.ค.").
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT TRUE AFTER status;
+ALTER TABLE courts ADD COLUMN IF NOT EXISTS status_note VARCHAR(160) NULL AFTER is_public;
+
+-- Trainers (เทรนเนอร์ 5.1): a trainer is never deleted. employment keeps the history (active, suspended,
+-- left), so a trainer who returns is switched back on with every detail kept. work_type and
+-- commission_rate feed the freelance commission report (รายงาน 8).
+ALTER TABLE trainers ADD COLUMN IF NOT EXISTS employment ENUM('active','suspended','left') NOT NULL DEFAULT 'active' AFTER active;
+ALTER TABLE trainers ADD COLUMN IF NOT EXISTS employment_note VARCHAR(255) NULL AFTER employment;
+ALTER TABLE trainers ADD COLUMN IF NOT EXISTS employment_changed_at DATETIME NULL AFTER employment_note;
+ALTER TABLE trainers ADD COLUMN IF NOT EXISTS work_type ENUM('staff','freelance') NOT NULL DEFAULT 'staff' AFTER employment_changed_at;
+ALTER TABLE trainers ADD COLUMN IF NOT EXISTS commission_rate DECIMAL(5,2) NULL AFTER work_type;
+
+-- Staff accounts (ภาพรวม 1.5, รายงาน 8): payment_scope = the service areas whose slips, unpaid requests and
+-- refunds this account sees (NULL = all; the super admin always sees all); staff_type and commission_rate
+-- for the sales report (sales, freelance, court staff, part-time ...).
+ALTER TABLE admin_staff ADD COLUMN IF NOT EXISTS payment_scope JSON NULL AFTER role_id;
+ALTER TABLE admin_staff ADD COLUMN IF NOT EXISTS staff_type VARCHAR(24) NOT NULL DEFAULT 'staff' AFTER payment_scope;
+ALTER TABLE admin_staff ADD COLUMN IF NOT EXISTS commission_rate DECIMAL(5,2) NULL AFTER staff_type;
+
+-- Approvals (คูปอง 6.2): a change to a price that was already agreed (coupons, packages, court rates),
+-- made by staff below manager level, waits here until a manager approves it, on the spot with the
+-- manager's own password or later from the manager's account. payload is the change; before_values what
+-- it replaces (shown to the manager).
+CREATE TABLE IF NOT EXISTS approval_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  entity VARCHAR(32) NOT NULL,
+  entity_id BIGINT UNSIGNED NULL,
+  action VARCHAR(16) NOT NULL,
+  summary VARCHAR(255) NOT NULL,
+  payload JSON NOT NULL,
+  before_values JSON NULL,
+  status ENUM('pending','approved','rejected','cancelled') NOT NULL DEFAULT 'pending',
+  requested_by BIGINT UNSIGNED NULL,
+  decided_by BIGINT UNSIGNED NULL,
+  decided_at DATETIME NULL,
+  note VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_approval_requests_status (status, created_at),
+  KEY idx_approval_requests_entity (entity, entity_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Staff discount (โปรโมชัน 7.1): app accounts of staff, staff of affiliated companies, Academy staff,
+-- their direct family and part-time staff. Each person has uses_per_year uses (3) in a calendar year; a
+-- use is a payment priced "staff" that is waiting or paid (a cancelled one gives the use back).
+CREATE TABLE IF NOT EXISTS staff_discount_people (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  category VARCHAR(24) NOT NULL DEFAULT 'staff',
+  full_name VARCHAR(160) NOT NULL,
+  uses_per_year INT NOT NULL DEFAULT 3,
+  status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  expires_on DATE NULL,
+  note VARCHAR(255) NULL,
+  created_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_staff_discount_user (user_id),
+  CONSTRAINT fk_staff_discount_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Contracts (เพิ่มเติม 9): the GYMNOS membership agreement and the personal trainer agreement, filled in
+-- and accepted before paying (in the app or at the counter), linked to the payment and printed from the
+-- back office for signing. details = the member's answers; terms_version = the terms accepted.
+CREATE TABLE IF NOT EXISTS member_contracts (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  kind ENUM('membership','trainer') NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  payment_id BIGINT UNSIGNED NULL,
+  item_name VARCHAR(180) NULL,
+  amount DECIMAL(10,2) NULL,
+  details JSON NOT NULL,
+  terms_version VARCHAR(20) NOT NULL,
+  accepted_at DATETIME NOT NULL,
+  created_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_member_contracts_user (user_id, created_at),
+  KEY idx_member_contracts_payment (payment_id),
+  CONSTRAINT fk_member_contracts_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Settings read by the member app and the back office (edit them in AdminConsole › เปิด/ปิดไอคอน):
+-- app-icons = member app icons switched off (sports in Quick Booking, GYMNOS tiles, บริการเพิ่มเติม),
+-- admin-menu = back-office menus switched off for every account. admin-menu is OFF so it never reaches the
+-- member app; the back office reads it whether on or off.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, active, sort_order)
+VALUES
+  ('site_setting', 'app-icons', 'ไอคอนในแอปที่ปิดไว้', 'เปิด/ปิดได้ที่หลังบ้าน › เปิด/ปิดไอคอน', NULL, '🧩', NULL, NULL, 0, '{"hidden":[]}', TRUE, 90),
+  ('site_setting', 'admin-menu', 'เมนูหลังบ้านที่ปิดไว้', 'เปิด/ปิดได้ที่หลังบ้าน › เปิด/ปิดไอคอน', NULL, '🧩', NULL, NULL, 0, '{"hidden":[]}', FALSE, 91);
+
+-- Promotion › ส่วนลดพนักงาน (7.1): percent per kind of person, 3 uses a year, the services it covers.
+-- Nobody has it until staff add people in Promotion › รายชื่อส่วนลดพนักงาน. Insert-only.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('promotion_deal', 'staff-discount', 'ส่วนลดพนักงาน', 'สิทธิ์ส่วนลดพนักงาน คนละ 3 ครั้งต่อปี สำหรับแพ็กเกจและคูปอง Fitness · Swim · CrossFit · Pilates · Airfit', NULL, '🪪', NULL, 'plans', 0, '{"kind":"staff_discount","uses":3,"percents":{"staff":20,"affiliate":15,"academy":15,"family":10,"parttime":10},"scope":["fitness","swim","hyrox","pilates","airfit"],"tone":"blue"}', 40);
+
+-- GYMNOS brochure: passes and the coupon pack the catalog did not have yet. Insert-only.
+--   Day Pass: CrossFit 200 and ครบ 3 อย่าง 400; 1 Week: CrossFit 1,000 and ครบ 3 อย่าง 2,000.
+--   Coupon Fitness/Swimming Pool 100 ครั้ง 15,000: no expiry (10 years) and shared by any number of people.
+INSERT IGNORE INTO app_content_items (content_type, slug, title, subtitle, body, icon, action_label, target_screen, price, metadata, sort_order)
+VALUES
+  ('time_pass', 'crossfit-1-visit', 'CrossFit 1 ครั้ง', NULL, NULL, '🔥', NULL, 'plans', 200, '{"tab":"time","group":"1d","variant":"crossfit","label":"CrossFit อย่างเดียว","days":1,"uses":1,"services":["hyrox"]}', 13),
+  ('time_pass', 'fitness-all-1-visit', 'Fitness + CrossFit + Swim 1 ครั้ง', NULL, NULL, '🏆', NULL, 'plans', 400, '{"tab":"time","group":"1d","variant":"all","label":"ครบ 3 อย่าง (Fitness + CrossFit + Swim)","days":1,"uses":1,"services":["fitness","hyrox","swim"]}', 14),
+  ('time_pass', 'crossfit-1-week', 'CrossFit 1 สัปดาห์', NULL, NULL, '🔥', NULL, 'plans', 1000, '{"tab":"time","group":"1w","variant":"crossfit","label":"CrossFit อย่างเดียว","days":7,"services":["hyrox"]}', 23),
+  ('time_pass', 'fitness-all-1-week', 'Fitness + CrossFit + Swim 1 สัปดาห์', NULL, NULL, '🏆', NULL, 'plans', 2000, '{"tab":"time","group":"1w","variant":"all","label":"ครบ 3 อย่าง (Fitness + CrossFit + Swim)","days":7,"services":["fitness","hyrox","swim"]}', 24);
+INSERT IGNORE INTO coupons (code, name, category, price, total_uses, validity_days, active, sort_order, metadata)
+VALUES
+  ('FIT-COUPON-100', 'คูปอง Fitness/Swim 100 ครั้ง ไม่มีหมดอายุ', 'fitness', 15000, 100, 3650, TRUE, 45, '{"tab":"coupon","group":"c100","variant":"base","label":"Fitness/Swim 100 ครั้ง","badge":"แชร์ได้ไม่จำกัด","shareLimit":0,"noExpiry":true}'),
+  ('SWIM-COUPON-100', 'คูปอง Swim/Fitness 100 ครั้ง ไม่มีหมดอายุ', 'swim', 15000, 100, 3650, TRUE, 85, '{"page":"swim","tab":"coupon","group":"s100","variant":"base","label":"Swim/Fitness 100 ครั้ง","badge":"แชร์ได้ไม่จำกัด","shareLimit":0,"noExpiry":true}');
+
+-- ---- One-time (marker backoffice-2026-12-v1) ----
+-- ระบบจอง 2.3: Pilates and Airfit are booked as classes (Classes page), not as courts.
+UPDATE sports SET requires_booking = FALSE
+WHERE slug IN ('pilates','airfit') AND requires_booking = TRUE
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+-- ระบบจอง 2.4: a badminton court holds 8 players.
+UPDATE courts c JOIN sports s ON s.id = c.sport_id SET c.capacity = 8
+WHERE s.slug = 'badminton' AND c.capacity = 4
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+-- เทรนเนอร์ 5.1: trainers switched off by "ลบ" before this release are former trainers kept as history.
+UPDATE trainers SET employment = 'left', employment_changed_at = NOW()
+WHERE active = FALSE AND employment = 'active'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+-- คลาส 3.1: the HYROX class and the HYROX add-on become CrossFit. Only display names change: slugs, the
+-- service key "hyrox" and the coupon categories stay, so bookings, coupons and packages keep working.
+-- HYROX Simulation / Series and HYROX events keep their names (the race format).
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.short', 'CROSSFIT')
+WHERE content_type = 'class_program' AND slug = 'hyrox-class' AND JSON_VALUE(metadata, '$.short') = 'HYROX'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+UPDATE app_content_items SET title = 'CrossFit Class'
+WHERE content_type = 'class_program' AND slug = 'hyrox-class' AND title = 'HYROX Class'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+UPDATE app_content_items
+SET title = REPLACE(REPLACE(title, 'Hyrox', 'CrossFit'), 'HYROX', 'CrossFit'),
+    metadata = IF(JSON_VALUE(metadata, '$.label') LIKE '%Hyrox%', JSON_SET(metadata, '$.label', REPLACE(JSON_VALUE(metadata, '$.label'), 'Hyrox', 'CrossFit')), metadata)
+WHERE content_type IN ('membership_plan','time_pass') AND JSON_VALUE(metadata, '$.variant') = 'hyrox'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+UPDATE app_content_items SET subtitle = REPLACE(subtitle, 'HYROX', 'CrossFit')
+WHERE content_type = 'feature_screen' AND slug = 'classhub' AND subtitle LIKE '%HYROX%'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+UPDATE coupons
+SET name = REPLACE(REPLACE(name, 'Hyrox', 'CrossFit'), 'HYROX', 'CrossFit'),
+    metadata = IF(JSON_VALUE(metadata, '$.label') LIKE '%Hyrox%', JSON_SET(metadata, '$.label', REPLACE(JSON_VALUE(metadata, '$.label'), 'Hyrox', 'CrossFit')), metadata)
+WHERE (category IN ('fitness-hyrox','swim-hyrox','hyrox-class') OR code = 'HYROX-CLASS-5')
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'backoffice-2026-12-v1');
+INSERT IGNORE INTO schema_markers (name) VALUES ('backoffice-2026-12-v1');
+
+-- ---- One-time (marker gymnos-brochure-2026-12): the prices of the GYMNOS brochure ----
+-- Memberships: regular price and promotion price; the CrossFit / Swimming Pool add-on costs +700, +600 or
+-- +500 a month for 1, 6 or 12 months. Swim plans have no add-on (the Swim page bundles with CrossFit go
+-- off, Swim + Fitness is the same package as Fitness + Swim). A price is changed only while it still has
+-- the value an earlier release seeded; a promotion price only where none is set yet.
+UPDATE app_content_items i
+JOIN (
+  SELECT 'fitness-1m' slug, 2000 old_price, 2000 new_price, 1800 promo UNION ALL
+  SELECT 'fitness-swim-1m', 2700, 2700, 2500 UNION ALL
+  SELECT 'fitness-hyrox-1m', 2700, 2700, 2500 UNION ALL
+  SELECT 'fitness-6m', 10885, 10800, 9600 UNION ALL
+  SELECT 'fitness-swim-6m', 11485, 14400, 13200 UNION ALL
+  SELECT 'fitness-hyrox-6m', 11485, 14400, 13200 UNION ALL
+  SELECT 'fitness-12m', 19200, 19200, 16800 UNION ALL
+  SELECT 'fitness-swim-12m', 19700, 25200, 22800 UNION ALL
+  SELECT 'fitness-hyrox-12m', 19700, 25200, 22800 UNION ALL
+  SELECT 'swim-1m', 2000, 1600, 1400 UNION ALL
+  SELECT 'swim-6m', 10885, 8400, 7200 UNION ALL
+  SELECT 'swim-12m', 19200, 14400, 12000 UNION ALL
+  SELECT 'swim-fitness-1m', 2700, 2700, 2500 UNION ALL
+  SELECT 'swim-fitness-6m', 11485, 14400, 13200 UNION ALL
+  SELECT 'swim-fitness-12m', 19700, 25200, 22800
+) p ON p.slug = i.slug
+SET i.promo_price = IF(i.promo_price IS NULL AND i.price IN (p.old_price, p.new_price), p.promo, i.promo_price),
+    i.price = IF(i.price = p.old_price, p.new_price, i.price)
+WHERE i.content_type = 'membership_plan'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+UPDATE app_content_items SET active = FALSE
+WHERE content_type = 'membership_plan' AND slug IN ('swim-hyrox-1m','swim-hyrox-6m','swim-hyrox-12m') AND price IN (2700, 11485, 19700)
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+-- The yearly Fitness card: "~~19,200~~ 16,800 ฿ · เฉลี่ย 1,400 ฿ / เดือน".
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.badge', 'โปรโมชัน')
+WHERE content_type = 'membership_plan' AND slug = 'fitness-12m' AND JSON_VALUE(metadata, '$.badge') = 'คุ้มสุด'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+-- Coupons: one service a visit 1,600 / 4,200 / 7,200 / 12,000, both services a visit 2,400 / 6,600 /
+-- 12,000 / 21,600, for 2, 4, 6 and 12 months, each pack shared by 2 people.
+UPDATE coupons SET price = 6600
+WHERE total_uses = 30 AND price = 6300 AND category IN ('fitness-swim','fitness-hyrox','swim-hyrox') AND JSON_VALUE(metadata, '$.tab') = 'coupon'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+UPDATE coupons SET price = 21600
+WHERE total_uses = 120 AND price = 18000 AND category IN ('fitness-swim','fitness-hyrox','swim-hyrox') AND JSON_VALUE(metadata, '$.tab') = 'coupon'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+UPDATE coupons SET metadata = JSON_SET(metadata, '$.shareLimit', 2)
+WHERE JSON_VALUE(metadata, '$.tab') = 'coupon' AND JSON_VALUE(metadata, '$.shareLimit') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+-- Package pause (Freeze): yearly members only, once per contract, up to 1 month, 500 ฿, asked at least
+-- 7 days ahead (สัญญาสมัครสมาชิก ข้อ 3.2). Plans sold from now on carry the new count; packages already
+-- sold keep the pauses they were sold with.
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.pausesAllowed', 1)
+WHERE content_type = 'membership_plan' AND JSON_VALUE(metadata, '$.months') = '12' AND JSON_VALUE(metadata, '$.pausesAllowed') = '2'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+UPDATE app_content_items SET metadata = JSON_SET(metadata, '$.pausesAllowed', 0)
+WHERE content_type = 'membership_plan' AND JSON_VALUE(metadata, '$.months') = '6' AND JSON_VALUE(metadata, '$.pausesAllowed') = '1'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+UPDATE app_content_items
+SET metadata = JSON_SET(metadata, '$.maxDays', 30, '$.leadDays', 7),
+    subtitle = 'เฉพาะสมาชิกรายปี พักได้ 1 ครั้งต่อสัญญา ไม่เกิน 1 เดือน แจ้งล่วงหน้าอย่างน้อย 7 วัน วันที่เหลือจะต่อท้ายอายุเดิม',
+    body = 'ค่าบริการ 500 บาท · แพ็กเกจรายปี (12 เดือน) พักได้ 1 ครั้ง ไม่เกิน 1 เดือน'
+WHERE content_type = 'renewal_option' AND slug = 'package-pause' AND JSON_VALUE(metadata, '$.maxDays') = '60'
+  AND NOT EXISTS (SELECT 1 FROM schema_markers WHERE name = 'gymnos-brochure-2026-12');
+INSERT IGNORE INTO schema_markers (name) VALUES ('gymnos-brochure-2026-12');

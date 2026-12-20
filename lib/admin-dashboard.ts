@@ -1,5 +1,6 @@
-import { adminPaymentQueueSql } from "@/lib/admin-payment-list";
+import { adminPaymentQueueSql, adminPaymentScopeSql } from "@/lib/admin-payment-list";
 import { query } from "@/lib/db";
+import { inScope, isPromotionPricing, paymentArea, pricingOf, type PaymentArea } from "@/lib/pricing";
 import { notWalkIn } from "@/lib/walk-in";
 
 // Back-office dashboard figures. Every number is computed in SQL for a stated period (today, this
@@ -12,18 +13,29 @@ export type Breakdown = { key: string; total: number; count: number };
 export type ScheduleRow = { bookingNo: string; displayName: string; sportName: string; courtName: string | null; startsAt: string; endsAt: string; status: string };
 export type QueuePayment = { paymentNo: string; displayName: string; method: string; amount: number; status: string; createdAt?: string | null; paidAt?: string | null; itemName?: string | null; itemType?: string | null; slipUploadedAt?: string | null; previousSlipCount?: number | null; refundStatus?: string | null; cancelReason?: string | null };
 export type ExpiringRow = { id: number; displayName: string; memberCode: string; phone: string | null; planName: string; endsAt: string };
+// A member with a package in force, for the regular / promotion split (ภาพรวม 1.4).
+export type SplitRow = { userId: number; displayName: string; memberCode: string; phone: string | null; planName: string; endsAt: string; amount: number; pricing: string };
+// One series per figure for the last 30 days (ภาพรวม 1.2), on the same days as sales.daily.
+export type TrendSeries = { key: "visits" | "bookings" | "sales" | "newMembers"; days: DayTotal[] };
 export type DashboardSnapshot = {
   generatedAt: string;
   today: string;
   visitsToday: number;
-  queue?: { awaiting: number; withSlip: number; oldestSlipMinutes: number | null; refundsDue: number; rows: QueuePayment[] };
+  queue?: { awaiting: number; withSlip: number; oldestSlipMinutes: number | null; refundsDue: number; rows: QueuePayment[]; scoped?: boolean };
   sales?: { today: number; month: number; monthCount: number; previousToDate: number; change: number | null; cashInMonth: number; topupsMonth: number; daily: DayTotal[]; byCategory: Breakdown[]; byChannel: Breakdown[] };
   // Every booking of the day; `schedule` lists only the ones still playing or coming up.
   bookingsToday?: { total: number; checkedIn: number };
   schedule?: ScheduleRow[];
   courts?: { total: number; available: number; maintenance: number };
-  members?: { active: number; newToday: number; newMonth: number; withMembership: number; expiring: ExpiringRow[] };
+  members?: { active: number; newToday: number; newMonth: number; withMembership: number; expiring: ExpiringRow[]; expiringDays: number; split?: { regular: number; promotion: number; regularRows: SplitRow[]; promotionRows: SplitRow[] } };
+  trend?: TrendSeries[];
+  // Price changes waiting for a manager (คูปอง 6.2), for staff who can approve them.
+  approvals?: { pending: number };
 };
+
+// Members whose package ends within this many days are listed for a renewal call (ภาพรวม 1.3: two weeks).
+export const EXPIRING_DAYS = 14;
+const TREND_DAYS = 30;
 
 type Run = (sql: string) => Promise<unknown[]>;
 
@@ -48,7 +60,14 @@ const sql = {
   schedule: `SELECT b.booking_no bookingNo, COALESCE(b.guest_name, u.display_name) displayName, s.name_th sportName, c.name courtName, b.starts_at startsAt, b.ends_at endsAt, b.status FROM bookings b JOIN users u ON u.id = b.user_id JOIN sports s ON s.id = b.sport_id LEFT JOIN courts c ON c.id = b.court_id WHERE ${bookedToday} AND b.ends_at > NOW() ORDER BY b.starts_at, c.name LIMIT 60`,
   members: `SELECT COUNT(*) total, COUNT(CASE WHEN created_at >= CURDATE() THEN 1 END) newToday, COUNT(CASE WHEN created_at >= ${monthStart} THEN 1 END) newMonth FROM users WHERE status = 'active' AND ${notWalkIn("users")}`,
   withMembership: "SELECT COUNT(DISTINCT user_id) total FROM memberships WHERE status = 'active' AND starts_at <= NOW() AND ends_at > NOW()",
-  expiring: "SELECT m.id, u.display_name displayName, u.member_code memberCode, u.phone, m.plan_name planName, m.ends_at endsAt FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.status = 'active' AND m.ends_at > NOW() AND m.ends_at <= NOW() + INTERVAL 7 DAY AND NOT EXISTS (SELECT 1 FROM memberships n WHERE n.user_id = m.user_id AND n.status = 'active' AND n.ends_at > m.ends_at) ORDER BY m.ends_at LIMIT 50",
+  expiring: `SELECT m.id, u.display_name displayName, u.member_code memberCode, u.phone, m.plan_name planName, m.ends_at endsAt FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.status = 'active' AND m.ends_at > NOW() AND m.ends_at <= NOW() + INTERVAL ${EXPIRING_DAYS} DAY AND NOT EXISTS (SELECT 1 FROM memberships n WHERE n.user_id = m.user_id AND n.status = 'active' AND n.ends_at > m.ends_at) ORDER BY m.ends_at LIMIT 80`,
+  // Packages in force with the payment that bought them: regular price or a promotion (1.4).
+  split: `SELECT u.id userId, u.display_name displayName, u.member_code memberCode, u.phone, m.plan_name planName, m.ends_at endsAt, COALESCE(p.amount, 0) amount, CAST(p.metadata AS CHAR) paymentMeta FROM memberships m JOIN users u ON u.id = m.user_id LEFT JOIN payments p ON p.id = m.payment_id WHERE m.status = 'active' AND m.starts_at <= NOW() AND m.ends_at > NOW() AND u.status = 'active' AND ${notWalkIn("u")} ORDER BY m.ends_at DESC LIMIT 3000`,
+  // Daily figures of the last 30 days (1.2): people who came in, confirmed bookings made, new members.
+  trendVisits: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') day, COUNT(DISTINCT user_id) total, COUNT(*) count FROM member_visits WHERE created_at >= CURDATE() - INTERVAL ${TREND_DAYS - 1} DAY GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY day`,
+  trendBookings: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') day, COUNT(*) total, COUNT(*) count FROM bookings WHERE created_at >= CURDATE() - INTERVAL ${TREND_DAYS - 1} DAY AND status IN ('paid', 'checked_in') GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY day`,
+  trendMembers: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') day, COUNT(*) total, COUNT(*) count FROM users WHERE created_at >= CURDATE() - INTERVAL ${TREND_DAYS - 1} DAY AND ${notWalkIn("users")} GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY day`,
+  approvals: "SELECT COUNT(*) total FROM approval_requests WHERE status = 'pending'",
 };
 
 const number = (value: unknown) => Number(value ?? 0) || 0;
@@ -70,22 +89,67 @@ export function fillDays(rows: { day: string; total: unknown; count: unknown }[]
 
 const breakdown = (rows: unknown[], key: string): Breakdown[] => (rows as Record<string, unknown>[]).map((row) => ({ key: String(row[key] ?? "other"), total: number(row.total), count: number(row.count) }));
 
+type ScopedRow = QueuePayment & { bookingId?: number | null; courtId?: number | null; classKey?: string | null; kind?: string | null; couponProgram?: string | null };
+
+// The queue of an account that sees only some service areas (ภาพรวม 1.5): the waiting requests and refunds
+// are read once and counted for those areas only (the order is the queue's own).
+export function scopedQueue(rows: ScopedRow[], scope: PaymentArea[], now = Date.now()) {
+  const mine = rows.filter((row) => inScope(scope, paymentArea({ ...row, itemType: row.itemType })));
+  const waiting = mine.filter((row) => row.status === "created");
+  const slips = waiting.filter((row) => row.slipUploadedAt);
+  const oldest = slips.map((row) => Date.parse(String(row.slipUploadedAt))).filter(Number.isFinite).sort((a, b) => a - b)[0];
+  return {
+    awaiting: waiting.length,
+    withSlip: slips.length,
+    oldestSlipMinutes: oldest === undefined ? null : Math.max(0, Math.floor((now - oldest) / 60_000)),
+    refundsDue: mine.filter((row) => row.status === "cancelled" && row.refundStatus === "pending").length,
+    rows: mine.slice(0, 50).map(({ bookingId: _b, courtId: _c, classKey: _k, kind: _n, couponProgram: _p, ...row }) => { void _b; void _c; void _k; void _n; void _p; return row; }),
+    scoped: true,
+  };
+}
+
+// Members with a package in force, split by the price they paid (one row per member: the package that
+// ends last).
+export function memberSplit(rows: { userId: number; displayName: string; memberCode: string; phone: string | null; planName: string; endsAt: string; amount: unknown; paymentMeta?: string | null }[]) {
+  const seen = new Set<number>();
+  const regularRows: SplitRow[] = [];
+  const promotionRows: SplitRow[] = [];
+  for (const row of rows) {
+    if (seen.has(Number(row.userId))) continue;
+    seen.add(Number(row.userId));
+    let meta: Record<string, unknown> = {};
+    try { meta = row.paymentMeta ? JSON.parse(row.paymentMeta) as Record<string, unknown> : {}; } catch { meta = {}; }
+    const pricing = pricingOf(meta);
+    const entry: SplitRow = { userId: Number(row.userId), displayName: row.displayName, memberCode: row.memberCode, phone: row.phone, planName: row.planName, endsAt: row.endsAt, amount: number(row.amount), pricing };
+    (isPromotionPricing(pricing) ? promotionRows : regularRows).push(entry);
+  }
+  return { regular: regularRows.length, promotion: promotionRows.length, regularRows: regularRows.slice(0, 200), promotionRows: promotionRows.slice(0, 200) };
+}
+
+export type DashboardOptions = { scope?: PaymentArea[] | null; approver?: boolean; now?: number };
+
 // Queries run one after another: the dashboard refreshes in the background and should not take
 // several pool connections at once from the member app.
-export async function loadDashboard(can: (permission: string) => boolean, run: Run = (text) => query(text)): Promise<DashboardSnapshot> {
+export async function loadDashboard(can: (permission: string) => boolean, run: Run = (text) => query(text), options: DashboardOptions = {}): Promise<DashboardSnapshot> {
   const any = (...permissions: string[]) => permissions.some(can);
   const first = async (text: string) => ((await run(text)) as Record<string, unknown>[])[0] ?? {};
   const today = String((await first(sql.today)).today || new Date().toISOString().slice(0, 10));
   const snapshot: DashboardSnapshot = { generatedAt: new Date().toISOString(), today, visitsToday: number((await first(sql.visits)).total) };
+  const daily = async (text: string) => fillDays((await run(text)) as { day: string; total: unknown; count: unknown }[], today, TREND_DAYS);
+  const trend: TrendSeries[] = [];
   if (any("payments.manage", "reports.view")) {
-    const queue = await first(sql.queue);
-    snapshot.queue = {
-      awaiting: number(queue.awaiting),
-      withSlip: number(queue.withSlip),
-      oldestSlipMinutes: queue.oldestSlipMinutes === null || queue.oldestSlipMinutes === undefined ? null : number(queue.oldestSlipMinutes),
-      refundsDue: number(queue.refundsDue),
-      rows: (await run(adminPaymentQueueSql)) as QueuePayment[],
-    };
+    if (options.scope?.length) {
+      snapshot.queue = scopedQueue((await run(adminPaymentScopeSql)) as ScopedRow[], options.scope, options.now);
+    } else {
+      const queue = await first(sql.queue);
+      snapshot.queue = {
+        awaiting: number(queue.awaiting),
+        withSlip: number(queue.withSlip),
+        oldestSlipMinutes: queue.oldestSlipMinutes === null || queue.oldestSlipMinutes === undefined ? null : number(queue.oldestSlipMinutes),
+        refundsDue: number(queue.refundsDue),
+        rows: (await run(adminPaymentQueueSql)) as QueuePayment[],
+      };
+    }
     const totals = await first(sql.sales);
     const month = number(totals.salesMonth);
     const previousToDate = number(totals.salesPreviousToDate);
@@ -97,7 +161,7 @@ export async function loadDashboard(can: (permission: string) => boolean, run: R
       change: percentChange(month, previousToDate),
       cashInMonth: number(totals.cashInMonth),
       topupsMonth: number(totals.topupsMonth),
-      daily: fillDays((await run(sql.daily)) as { day: string; total: unknown; count: unknown }[], today, 30),
+      daily: await daily(sql.daily),
       byCategory: breakdown(await run(sql.category), "category"),
       byChannel: breakdown(await run(sql.channel), "method"),
     };
@@ -117,7 +181,18 @@ export async function loadDashboard(can: (permission: string) => boolean, run: R
       newMonth: number(members.newMonth),
       withMembership: number((await first(sql.withMembership)).total),
       expiring: (await run(sql.expiring)) as ExpiringRow[],
+      expiringDays: EXPIRING_DAYS,
+      split: memberSplit((await run(sql.split)) as Parameters<typeof memberSplit>[0]),
     };
   }
+  // The daily summary (1.2): each figure for staff allowed to see it, visits with any of them.
+  if (any("payments.manage", "reports.view", "bookings.manage", "members.manage")) {
+    trend.push({ key: "visits", days: await daily(sql.trendVisits) });
+    if (any("bookings.manage", "reports.view")) trend.push({ key: "bookings", days: await daily(sql.trendBookings) });
+    if (snapshot.sales) trend.push({ key: "sales", days: snapshot.sales.daily });
+    if (any("members.manage", "reports.view")) trend.push({ key: "newMembers", days: await daily(sql.trendMembers) });
+    snapshot.trend = trend;
+  }
+  if (options.approver) snapshot.approvals = { pending: number((await first(sql.approvals)).total) };
   return snapshot;
 }

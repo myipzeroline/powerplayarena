@@ -11,7 +11,11 @@ import { notifyMember, pushAfterResponse, pushText } from "@/lib/notify";
 import { parseJsonBody, validationErrorResponse } from "@/lib/security";
 import { WALK_IN_LINE_ID, walkInUserId } from "@/lib/walk-in";
 
-type CourtRow = { id: number; name: string; capacity: number; hourlyRate: number | null; courtNightRate?: number | null; status: string; sportId: number; sportName: string; baseRate: number; nightRate?: number | null; nightFrom?: number | null };
+type CourtRow = {
+  id: number; name: string; capacity: number; hourlyRate: number | null; courtNightRate?: number | null; status: string; sportId: number; sportName: string; baseRate: number; nightRate?: number | null; nightFrom?: number | null;
+  courtPromoRate?: number | null; courtPromoNightRate?: number | null; courtPromoFrom?: string | null; courtPromoUntil?: string | null;
+  promoRate?: number | null; promoNightRate?: number | null; promoFrom?: string | null; promoUntil?: string | null;
+};
 type Created = { bookingNo: string; startsAt: string; endsAt: string; amount: number; status: string };
 type Skipped = { date: string; reason: "booked" | "blocked" | "past" | "closed" };
 
@@ -56,7 +60,7 @@ export async function POST(request: NextRequest) {
     await conn.beginTransaction();
     await conn.execute(`SELECT id FROM courts WHERE id IN (${placeholders(linked.length)}) ORDER BY id FOR UPDATE`, linked);
     const [courtRows] = await conn.execute(
-      "SELECT c.id, c.name, c.capacity, c.hourly_rate hourlyRate, c.night_rate courtNightRate, c.status, s.id sportId, s.name_th sportName, s.base_rate baseRate, s.night_rate nightRate, s.night_from nightFrom FROM courts c JOIN sports s ON s.id = c.sport_id WHERE c.id = ? FOR UPDATE",
+      "SELECT c.id, c.name, c.capacity, c.hourly_rate hourlyRate, c.night_rate courtNightRate, c.status, c.promo_rate courtPromoRate, c.promo_night_rate courtPromoNightRate, DATE_FORMAT(c.promo_from, '%Y-%m-%d') courtPromoFrom, DATE_FORMAT(c.promo_until, '%Y-%m-%d') courtPromoUntil, s.id sportId, s.name_th sportName, s.base_rate baseRate, s.night_rate nightRate, s.night_from nightFrom, s.promo_rate promoRate, s.promo_night_rate promoNightRate, DATE_FORMAT(s.promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(s.promo_until, '%Y-%m-%d') promoUntil FROM courts c JOIN sports s ON s.id = c.sport_id WHERE c.id = ? FOR UPDATE",
       [input.courtId],
     );
     const court = (courtRows as CourtRow[])[0];
@@ -91,7 +95,8 @@ export async function POST(request: NextRequest) {
       if (isPastSlot(date, input.time)) { skipped.push({ date, reason: "past" }); continue; }
       const conflict = await courtConflict(conn, linked, range.startsAt, range.endsAt);
       if (conflict) { skipped.push({ date, reason: conflict }); continue; }
-      const amount = rateForSlot(rateCard(court, { hourlyRate: court.hourlyRate, nightRate: court.courtNightRate }), input.time, input.durationHours);
+      // The day's promotion rates apply at the counter too (each week of a series is priced on its own day).
+      const amount = rateForSlot(rateCard(court, { hourlyRate: court.hourlyRate, nightRate: court.courtNightRate, promoRate: court.courtPromoRate, promoNightRate: court.courtPromoNightRate, promoFrom: court.courtPromoFrom, promoUntil: court.courtPromoUntil }, date), input.time, input.durationHours);
       const bookingNo = createPublicId("BK");
       const status = input.payNow ? "paid" : "pending_payment";
       const [result] = await conn.execute(

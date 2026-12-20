@@ -40,7 +40,8 @@ export async function POST(req: Request) {
     const paid = input.method === "wallet";
     const amount = option.price * option.months;
     const itemName = `${option.title} · ${coupon.name}`;
-    const metadata = { itemType: "coupon_renewal", itemName, contentId: option.contentId, userCouponId: input.userCouponId, months: option.months };
+    // A renewal on promotion says so, for the report of what promotions gave away (รายงาน 8).
+    const metadata = { itemType: "coupon_renewal", itemName, contentId: option.contentId, userCouponId: input.userCouponId, months: option.months, ...(option.price < option.regularPrice ? { pricing: "promotion", regularPrice: option.regularPrice * option.months } : {}) };
     const { paymentId, paymentNo } = await createPaymentRow(conn, { userId: user.id, method: input.method, amount, paid, metadata, requestId: input.requestId });
     if (paid) {
       if (!(await debitWallet(conn, { userId: user.id, amount, note: itemName, paymentId }))) {

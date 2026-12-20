@@ -386,7 +386,7 @@ test("เลือกแพ็กเกจ: four tabs, the 12-month hero card, c
   const couponStore = [
     { id: 10, name: "คูปอง Fitness 10 ใบ", category: "fitness", price: 1600, totalUses: 10, validityDays: 60, sortOrder: 10, metadata: '{"tab":"coupon","group":"c10","variant":"base"}' },
     { id: 11, name: "คูปอง Fitness + Swim 10 ใบ", category: "fitness-swim", price: 2400, totalUses: 10, validityDays: 60, sortOrder: 11, metadata: '{"tab":"coupon","group":"c10","variant":"swim","label":"Fitness + Swim"}' },
-    { id: 12, name: "คูปอง Fitness 120 ใบ", category: "fitness", price: 12000, totalUses: 120, validityDays: 365, sortOrder: 40, metadata: '{"tab":"coupon","group":"c120","variant":"base","badge":"BEST SELLER"}' },
+    { id: 12, name: "คูปอง Fitness 120 ใบ", category: "fitness", price: 12000, totalUses: 120, validityDays: 365, sortOrder: 40, metadata: '{"tab":"coupon","group":"c120","variant":"base","badge":"BEST SELLER","shareLimit":2}' },
   ];
   const data = { coupons: [], expiredCoupons: [], memberships: [], membershipPauses: [], pendingPayments: [] };
   const props = { variant: "choose", contentItems, couponStore, data, now: Date.parse("2026-11-19T10:00:00+07:00"), busy: false, onTab: () => {}, onBack: () => {}, onSelectContent: () => {}, onBuyCoupon: () => {}, onRequestPause: () => {}, onRenewCoupon: () => {} };
@@ -401,7 +401,7 @@ test("เลือกแพ็กเกจ: four tabs, the 12-month hero card, c
   const coupon = render(h(PackagePlansScreen, { ...props, tab: "coupon" }));
   assert.equal((coupon.match(/class="cp-add"/g) || []).length, 2, "a green [+] on every coupon pack");
   assert.match(coupon, /aria-label="ซื้อ คูปอง Fitness 10 ใบ"/);
-  for (const text of ["คูปอง (Fitness)", "10 ใบ / 2 เดือน", "1,600 ฿ · เฉลี่ย 160 ฿/วัน", "120 ใบ / 1 ปี", "BEST SELLER", "ข้อมูลการใช้งาน", "แชร์ให้เพื่อนได้ 1 คน"]) assert.ok(coupon.includes(text), text);
+  for (const text of ["คูปอง (Fitness)", "10 ใบ / 2 เดือน", "1,600 ฿ · เฉลี่ย 160 ฿/วัน", "120 ใบ / 1 ปี", "BEST SELLER", "ข้อมูลการใช้งาน", "ตามจำนวนคนของแต่ละแพ็ก", "ใช้ได้คนเดียว", "🤝 แชร์ได้ 2 คน"]) assert.ok(coupon.includes(text), text);
   const fitness = render(h(PackagePlansScreen, { ...props, variant: "page", tab: "package" }));
   assert.deepEqual([...fitness.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1]), ["Package", "Coupon"], "GYMNOS › Fitness keeps Package / Coupon");
 });

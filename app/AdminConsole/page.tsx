@@ -1,12 +1,14 @@
 import { cookies } from "next/headers";
 import { AdminLogin } from "@/components/admin-login";
 import { AdminConsole, type AdminConsoleData } from "@/components/admin-console";
-import { adminSessionCookieName, getAdminIdentity, hasAdminPermission } from "@/lib/admin-auth";
+import { adminSessionCookieName, getAdminIdentity, hasAdminPermission, isApprover } from "@/lib/admin-auth";
+import { inScope, parseScope, paymentArea } from "@/lib/pricing";
 import { canAccessSection } from "@/lib/admin-permissions";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { query } from "@/lib/db";
-import { adminPaymentListSql } from "@/lib/admin-payment-list";
+import { adminPaymentListScopeSql, adminPaymentListSql } from "@/lib/admin-payment-list";
+import { parseHiddenMenus } from "@/lib/app-icons";
 import { loadDashboard } from "@/lib/admin-dashboard";
 import { loadReportFigures } from "@/lib/report-figures";
 import { runStalePaymentSweep } from "@/lib/scheduled-jobs";
@@ -17,7 +19,7 @@ type AdminConsolePageProps = {
   searchParams: Promise<{ key?: string | string[]; report?: string | string[] }>;
 };
 
-export const adminConsoleSections = ["dashboard", "members", "staff", "roles", "reports", "content", "coupons", "bookings", "rank", "classes", "promotions", "groups", "bigscreen", "scanner", "trainers", "audit", "security", "system", "analysis"] as const;
+export const adminConsoleSections = ["dashboard", "members", "staff", "roles", "reports", "content", "coupons", "bookings", "rank", "classes", "promotions", "groups", "bigscreen", "scanner", "trainers", "prices", "icons", "audit", "security", "system", "analysis"] as const;
 export type AdminConsoleSection = (typeof adminConsoleSections)[number];
 
 function readSingle(value: string | string[] | undefined) {
@@ -60,6 +62,8 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
     return <main className="admin admin-locked" data-theme={theme}><div className="brand">PPA<span>.</span></div><h1>ไม่มีสิทธิ์เข้าถึง</h1><p>กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดสิทธิ์</p><AdminLogin /></main>;
   }
   const allowedQuery = <T,>(permissions: string[], sql: string) => permissions.some(can) ? query<T>(sql) : Promise.resolve([] as T[]);
+  // ภาพรวม 1.5: an account limited to some service areas sees those payments only; the super admin all.
+  const paymentScope = currentAdmin.roleCode === "super_admin" ? null : parseScope(currentAdmin.paymentScope);
   const loaded = await Promise.all([
     allowedQuery<{ total: number }>(["dashboard.view"], "SELECT COUNT(*) total FROM users u WHERE u.line_user_id <> 'system:walk-in'"),
     allowedQuery<{ total: number }>(["dashboard.view"], "SELECT COUNT(*) total FROM bookings"),
@@ -69,15 +73,16 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
     ),
     allowedQuery<AdminConsoleData["bookings"][number]>(["bookings.manage","reports.view"], "SELECT b.id, b.booking_no bookingNo, b.title, COALESCE(b.guest_name, u.display_name) displayName, b.guest_phone guestPhone, s.name_th sportName, c.name courtName, b.starts_at startsAt, b.ends_at endsAt, b.players, b.amount, b.status, b.expires_at expiresAt, b.cancel_reason cancelReason, b.checked_in_at checkedInAt FROM bookings b JOIN users u ON u.id = b.user_id JOIN sports s ON s.id = b.sport_id LEFT JOIN courts c ON c.id = b.court_id ORDER BY b.starts_at DESC LIMIT 200",
     ),
-    allowedQuery<AdminConsoleData["payments"][number]>(["payments.manage","reports.view"], adminPaymentListSql,
+    // Each account sees the payments of its own service areas (ภาพรวม 1.5); the super admin all.
+    allowedQuery<AdminConsoleData["payments"][number]>(["payments.manage","reports.view"], paymentScope ? adminPaymentListScopeSql : adminPaymentListSql,
+    ).then((rows) => (paymentScope ? (rows as (AdminConsoleData["payments"][number] & Parameters<typeof paymentArea>[0])[]).filter((row) => inScope(paymentScope, paymentArea(row))).slice(0, 200) : rows)),
+    allowedQuery<AdminConsoleData["coupons"][number]>(["coupons.manage","reports.view"], "SELECT id, code, name, category, price, promo_price promoPrice, DATE_FORMAT(promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(promo_until, '%Y-%m-%d') promoUntil, total_uses totalUses, validity_days validityDays, active, sort_order sortOrder, CAST(metadata AS CHAR) metadata FROM coupons ORDER BY id DESC LIMIT 300",
     ),
-    allowedQuery<AdminConsoleData["coupons"][number]>(["coupons.manage","reports.view"], "SELECT id, code, name, category, price, total_uses totalUses, validity_days validityDays, active, sort_order sortOrder, CAST(metadata AS CHAR) metadata FROM coupons ORDER BY id DESC LIMIT 80",
+    allowedQuery<AdminConsoleData["trainers"][number]>(["trainers.manage","reports.view"], "SELECT id, slug, name, nickname, role, avatar, image_url imageUrl, experience, zodiac, birth_year birthYear, blood_type bloodType, contact_phone contactPhone, bio, CAST(specialties AS CHAR) specialties, CAST(packages AS CHAR) packages, CAST(weekly_schedule AS CHAR) weeklySchedule, social_line socialLine, start_price startPrice, CAST(certifications AS CHAR) certifications, active, sort_order sortOrder, employment, employment_note employmentNote, employment_changed_at employmentChangedAt, work_type workType, commission_rate commissionRate FROM trainers ORDER BY employment = 'active' DESC, active DESC, sort_order, id DESC LIMIT 300",
     ),
-    allowedQuery<AdminConsoleData["trainers"][number]>(["trainers.manage","reports.view"], "SELECT id, slug, name, nickname, role, avatar, image_url imageUrl, experience, zodiac, birth_year birthYear, blood_type bloodType, contact_phone contactPhone, bio, CAST(specialties AS CHAR) specialties, CAST(packages AS CHAR) packages, CAST(weekly_schedule AS CHAR) weeklySchedule, social_line socialLine, start_price startPrice, CAST(certifications AS CHAR) certifications, active, sort_order sortOrder FROM trainers ORDER BY active DESC, sort_order, id DESC LIMIT 120",
+    allowedQuery<AdminConsoleData["courts"][number]>(["bookings.manage","reports.view"], "SELECT c.id, c.sport_id sportId, s.name_th sportName, c.name, c.zone, c.court_kind courtKind, c.shared_space sharedSpace, c.capacity, c.surface, c.hourly_rate hourlyRate, c.night_rate nightRate, c.promo_rate promoRate, c.promo_night_rate promoNightRate, DATE_FORMAT(c.promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(c.promo_until, '%Y-%m-%d') promoUntil, c.sort_order sortOrder, c.notes, c.status, c.is_public isPublic, c.status_note statusNote FROM courts c JOIN sports s ON s.id = c.sport_id ORDER BY s.sort_order, c.sort_order, c.id LIMIT 300",
     ),
-    allowedQuery<AdminConsoleData["courts"][number]>(["bookings.manage","reports.view"], "SELECT c.id, c.sport_id sportId, s.name_th sportName, c.name, c.zone, c.court_kind courtKind, c.shared_space sharedSpace, c.capacity, c.surface, c.hourly_rate hourlyRate, c.night_rate nightRate, c.sort_order sortOrder, c.notes, c.status FROM courts c JOIN sports s ON s.id = c.sport_id ORDER BY s.sort_order, c.sort_order, c.id LIMIT 300",
-    ),
-    allowedQuery<Omit<AdminConsoleData["staff"][number], "permissionCodes"> & { permissionCodes: string }>(["staff.manage"], "SELECT s.id, s.username, s.display_name displayName, s.email, s.phone, s.status, s.role_id roleId, r.code roleCode, r.name_th roleNameTh, r.name_en roleNameEn, s.created_at createdAt, COALESCE(GROUP_CONCAT(p.code ORDER BY p.code SEPARATOR ','), '') permissionCodes FROM admin_staff s JOIN admin_roles r ON r.id = s.role_id LEFT JOIN admin_role_permissions rp ON rp.role_id = r.id LEFT JOIN admin_permissions p ON p.id = rp.permission_id WHERE s.status <> 'deleted' GROUP BY s.id, s.username, s.display_name, s.email, s.phone, s.status, s.role_id, r.code, r.name_th, r.name_en, s.created_at ORDER BY s.id DESC",
+    allowedQuery<Omit<AdminConsoleData["staff"][number], "permissionCodes"> & { permissionCodes: string }>(["staff.manage"], "SELECT s.id, s.username, s.display_name displayName, s.email, s.phone, s.status, s.role_id roleId, r.code roleCode, r.name_th roleNameTh, r.name_en roleNameEn, s.created_at createdAt, s.last_login_at lastLoginAt, CAST(s.payment_scope AS CHAR) paymentScope, s.staff_type staffType, s.commission_rate commissionRate, COALESCE(GROUP_CONCAT(p.code ORDER BY p.code SEPARATOR ','), '') permissionCodes FROM admin_staff s JOIN admin_roles r ON r.id = s.role_id LEFT JOIN admin_role_permissions rp ON rp.role_id = r.id LEFT JOIN admin_permissions p ON p.id = rp.permission_id WHERE s.status <> 'deleted' GROUP BY s.id, s.username, s.display_name, s.email, s.phone, s.status, s.role_id, r.code, r.name_th, r.name_en, s.created_at, s.last_login_at, s.payment_scope, s.staff_type, s.commission_rate ORDER BY s.id DESC",
     ),
     allowedQuery<
       Omit<AdminConsoleData["roles"][number], "permissionCodes"> & {
@@ -95,6 +100,8 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
     allowedQuery<{ total: number }>(["settings.manage"], "SELECT COUNT(*) total FROM wallet_accounts"),
     allowedQuery<{ total: number }>(["settings.manage"], "SELECT COUNT(*) total FROM notifications"),
     allowedQuery<{ total: number }>(["settings.manage"], "SELECT COUNT(*) total FROM groups_clubs WHERE status = 'active'"),
+    // Back-office menus switched off for every account (เปิด/ปิดไอคอน).
+    query<{ metadata: string | null }>("SELECT CAST(metadata AS CHAR) metadata FROM app_content_items WHERE content_type = 'site_setting' AND slug = 'admin-menu' LIMIT 1"),
   ]).then((rows) => ({ rows }), (error: unknown) => {
     // A new build on a database whose migration has not run: say what to do instead of crashing.
     const missing = missingSchema(error);
@@ -131,6 +138,7 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
     walletAccounts,
     notifications,
     groups,
+    adminMenu,
   ] = loaded.rows;
 
   const requireLine = process.env.NODE_ENV === "production" || process.env.APP_REQUIRE_LINE === "true" || process.env.NEXT_PUBLIC_REQUIRE_LINE === "true";
@@ -143,7 +151,7 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
   }));
 
   // First dashboard snapshot (role-gated); the dashboard keeps it fresh from /api/admin/dashboard.
-  const dashboard = can("dashboard.view") ? await loadDashboard(can).catch(() => undefined) : undefined;
+  const dashboard = can("dashboard.view") ? await loadDashboard(can, (text) => query(text), { scope: paymentScope, approver: isApprover(currentAdmin) }).catch(() => undefined) : undefined;
   // Reports cards (month-to-date SQL aggregates); a failure shows "-" instead of wrong numbers.
   const reportFigures = can("reports.view") ? await loadReportFigures(can).catch(() => undefined) : undefined;
 
@@ -169,9 +177,12 @@ export async function AdminConsolePageView({ searchParams, initialTab = "dashboa
       permissionCodes: role.permissionCodes ? role.permissionCodes.split(",") : [],
     })),
     permissions,
-    currentAdmin,
+    currentAdmin: currentAdmin ? { ...currentAdmin, paymentScope: paymentScope ?? null } : null,
     auditLogs,
     contentItems,
+    menuHidden: parseHiddenMenus((adminMenu as { metadata: string | null }[])[0]?.metadata),
+    approver: isApprover(currentAdmin),
+    paymentScope,
     securityItems: [
       {
         key: "line-only",

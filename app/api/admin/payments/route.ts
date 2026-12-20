@@ -7,7 +7,8 @@ import { applyCouponRenewal, applyMembershipPause, RenewalError } from "@/lib/re
 import { notifyMember, pushAfterResponse, pushText } from "@/lib/notify";
 import { pool } from "@/lib/db";
 import { parseJsonBody, secureResponse, validationErrorResponse } from "@/lib/security";
-import { adminPaymentListSql } from "@/lib/admin-payment-list";
+import { adminPaymentListScopeSql, adminPaymentListSql } from "@/lib/admin-payment-list";
+import { inScope, parseScope, paymentArea, type AreaInput, type PaymentArea } from "@/lib/pricing";
 import { afterBookingPaid, type PaidNotice } from "@/lib/booking-paid";
 
 const schema = z.object({
@@ -42,6 +43,7 @@ export async function PUT(req: NextRequest) {
     return validationErrorResponse(error);
   }
 
+  const scope = admin.roleCode === "super_admin" ? null : parseScope(admin.paymentScope);
   let conn: Awaited<ReturnType<typeof pool.getConnection>> | undefined;
   try {
     conn = await pool.getConnection();
@@ -54,6 +56,18 @@ export async function PUT(req: NextRequest) {
     if (!payment) {
       await conn.rollback();
       return secureResponse(NextResponse.json({ message: "ไม่พบรายการชำระเงิน" }, { status: 404 }));
+    }
+    // ภาพรวม 1.5: an account set to some service areas acts only on the payments of those areas.
+    if (scope) {
+      const [areaRows] = await conn.execute(
+        "SELECT p.booking_id bookingId, b.court_id courtId, b.class_key classKey, JSON_VALUE(p.metadata, '$.kind') kind, JSON_VALUE(p.metadata, '$.itemType') itemType, JSON_VALUE(c.metadata, '$.program') couponProgram FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id LEFT JOIN coupons c ON c.id = JSON_VALUE(p.metadata, '$.couponId') WHERE p.id = ?",
+        [payment.id],
+      );
+      const area = (areaRows as AreaInput[])[0];
+      if (area && !inScope(scope, paymentArea(area))) {
+        await conn.rollback();
+        return secureResponse(NextResponse.json({ message: "รายการนี้อยู่นอกบริการที่บัญชีนี้ดูแล" }, { status: 403 }));
+      }
     }
     if (input.status === "refunded") {
       // Staff record that the money of a cancelled, slip-backed payment was transferred back.
@@ -72,7 +86,7 @@ export async function PUT(req: NextRequest) {
         payment.paymentNo,
         JSON.stringify({ note: input.reason || null }),
       ]);
-      const payments = await listPayments(conn);
+      const payments = await listPayments(conn, scope);
       await conn.commit();
       pushAfterResponse(payment.userId, pushText(notice.title, notice.body));
       return secureResponse(NextResponse.json({ payments }));
@@ -124,7 +138,7 @@ export async function PUT(req: NextRequest) {
       input.status,
       input.reason || null,
     ]);
-    const payments = await listPayments(conn);
+    const payments = await listPayments(conn, scope);
     await conn.commit();
     pushAfterResponse(payment.userId, pushText(notice.title, notice.body));
     for (const paid of paidNotices) pushAfterResponse(paid.userId, pushText(paid.title, paid.body));
@@ -223,9 +237,17 @@ function paymentNotice(payment: PaymentRow, status: "paid" | "cancelled" | "refu
   return { title: "ยกเลิกรายการชำระเงิน", body: `${body}${why}${refund}` };
 }
 
-async function listPayments(conn: Awaited<ReturnType<typeof pool.getConnection>>) {
-  const [rows] = await conn.execute(adminPaymentListSql);
-  return rows;
+// The list the console shows after a change: only the account's service areas when it has some (1.5).
+async function listPayments(conn: Awaited<ReturnType<typeof pool.getConnection>>, scope: PaymentArea[] | null) {
+  if (!scope) {
+    const [rows] = await conn.execute(adminPaymentListSql);
+    return rows;
+  }
+  const [rows] = await conn.execute(adminPaymentListScopeSql);
+  return (rows as (AreaInput & Record<string, unknown>)[])
+    .filter((row) => inScope(scope, paymentArea(row)))
+    .slice(0, 200)
+    .map(({ bookingId: _b, courtId: _c, classKey: _k, kind: _n, couponProgram: _p, ...row }) => { void _b; void _c; void _k; void _n; void _p; return row; });
 }
 
 function parseMetadata(value: string | null) {

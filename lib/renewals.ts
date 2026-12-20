@@ -1,13 +1,14 @@
 import type mysql from "mysql2/promise";
 import { query } from "@/lib/db";
 import { bangkokToday } from "@/lib/court-availability";
-import { addCalendarDays, parseMeta, pausesAllowedFor } from "@/lib/package-presentation";
+import { addCalendarDays, parseMeta, pauseStartWindow, pausesAllowedFor, PAUSE_MAX_LEAD_DAYS, PAUSE_MIN_LEAD_DAYS } from "@/lib/package-presentation";
+import { effectivePrice } from "@/lib/pricing";
 
-export { pausesAllowedFor };
+export { pausesAllowedFor, PAUSE_MAX_LEAD_DAYS, PAUSE_MIN_LEAD_DAYS };
 
-// Package pause: at most 60 days per pause, requested up to 30 days ahead.
+// Package pause (Freeze, สัญญาสมัครสมาชิก ข้อ 3.2): the renewal option sets the longest pause (30 days)
+// and the notice (7 days); 60 days is the hard cap. It starts from 7 to 60 days ahead.
 export const PAUSE_MAX_DAYS = 60;
-export const PAUSE_MAX_LEAD_DAYS = 30;
 // Coupons may be renewed until 30 days after they expired, while uses remain.
 export const COUPON_RENEW_GRACE_DAYS = 30;
 
@@ -35,23 +36,28 @@ function isCalendarDate(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+// The pause or renewal on sale, at today's price: its promotion price while one runs (the price the member
+// app shows, lib/pricing.ts), else the regular price.
 export async function renewalOption(kind: RenewalKind) {
-  const rows = await query<{ id: number; title: string; price: number; metadata: string | null }>(
-    "SELECT id, title, price, CAST(metadata AS CHAR) metadata FROM app_content_items WHERE content_type = 'renewal_option' AND active = TRUE AND price > 0 ORDER BY sort_order, id",
+  const rows = await query<{ id: number; title: string; price: number; promoPrice?: number | null; promoFrom?: string | null; promoUntil?: string | null; metadata: string | null }>(
+    "SELECT id, title, price, promo_price promoPrice, DATE_FORMAT(promo_from, '%Y-%m-%d') promoFrom, DATE_FORMAT(promo_until, '%Y-%m-%d') promoUntil, CAST(metadata AS CHAR) metadata FROM app_content_items WHERE content_type = 'renewal_option' AND active = TRUE AND price > 0 ORDER BY sort_order, id",
   );
   const item = rows.find((row) => parseMeta(row.metadata).kind === kind);
   if (!item) return null;
   const meta = parseMeta(item.metadata);
+  const priced = effectivePrice({ price: item.price, promoPrice: item.promoPrice, promoFrom: item.promoFrom, promoUntil: item.promoUntil });
   return {
     contentId: Number(item.id),
     title: item.title,
-    price: Number(item.price),
+    price: priced.amount,
+    regularPrice: priced.regular,
     months: integerIn(meta.months, 1, 12) ?? 1,
     maxDays: Math.min(PAUSE_MAX_DAYS, integerIn(meta.maxDays, 1, PAUSE_MAX_DAYS) ?? PAUSE_MAX_DAYS),
+    leadDays: integerIn(meta.leadDays, 0, 30) ?? PAUSE_MIN_LEAD_DAYS,
   };
 }
 
-type PauseInput = { userId: number; membershipId: number; startDate: string; days: number; today?: string; maxDays?: number };
+type PauseInput = { userId: number; membershipId: number; startDate: string; days: number; today?: string; maxDays?: number; leadDays?: number };
 
 // Validates a pause against the locked membership row. `enforceLeadTime` is relaxed when
 // staff approve a PromptPay request after its requested start date has already passed.
@@ -60,8 +66,9 @@ export async function checkPauseRequest(conn: Connection, input: PauseInput, opt
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > maxDays) throw new RenewalError("จำนวนวันพักเกินกว่าที่กำหนด");
   if (!isCalendarDate(input.startDate)) throw new RenewalError("วันเริ่มพักไม่ถูกต้อง");
   const today = input.today || bangkokToday();
-  if ((options.enforceLeadTime ?? true) && (input.startDate < today || input.startDate > addCalendarDays(today, PAUSE_MAX_LEAD_DAYS))) {
-    throw new RenewalError("เลือกวันเริ่มพักได้ตั้งแต่วันนี้ถึง 30 วันข้างหน้า");
+  const window = pauseStartWindow(today, input.leadDays ?? PAUSE_MIN_LEAD_DAYS);
+  if ((options.enforceLeadTime ?? true) && (input.startDate < window.earliest || input.startDate > window.latest)) {
+    throw new RenewalError(`แจ้งพักล่วงหน้าอย่างน้อย ${input.leadDays ?? PAUSE_MIN_LEAD_DAYS} วัน: เลือกวันเริ่มพักได้ตั้งแต่ ${window.earliest} ถึง ${window.latest}`);
   }
   const startsAt = `${input.startDate} 00:00:00`;
   const endsAt = `${addCalendarDays(input.startDate, input.days)} 00:00:00`;

@@ -93,7 +93,7 @@ test("availability shows a basketball hour booked for volleyball as taken, with 
     "@/lib/db": { query: async (sql, params) => {
       statements.push([sql, params]);
       if (sql.includes("FROM sports")) return [{ id: 5, baseRate: 800, nightRate: 1200, nightFrom: 16, openHour: 8, closeHour: 21 }];
-      if (sql.includes("FROM courts WHERE sport_id = ? AND status")) return [{ id: 20, name: "อินดอร์ Full Court", zone: "อินดอร์ (Indoor)", kind: "Full Court", capacity: 12, hourlyRate: 800, nightRate: 1200, sharedSpace: "indoor-left,indoor-right" }];
+      if (sql.includes("FROM courts WHERE sport_id = ?")) return [{ id: 20, name: "อินดอร์ Full Court", zone: "อินดอร์ (Indoor)", kind: "Full Court", capacity: 12, hourlyRate: 800, nightRate: 1200, sharedSpace: "indoor-left,indoor-right" }];
       if (sql.includes("shared_space IS NOT NULL AND shared_space <> '' AND sport_id <> ?")) return [{ id: 30, sportId: 6, sharedSpace: "indoor-left,indoor-right" }];
       return [{ courtId: 30, startsAt: "2099-02-02 08:00:00", endsAt: "2099-02-02 12:00:00", sportId: 6, status: "paid" }];
     } },

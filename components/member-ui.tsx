@@ -15,6 +15,7 @@ export const titleIcons: [string, string][] = [
   ["Fitness", "💪"],
   ["Swim", "🏊"],
   ["HYROX", "🔥"],
+  ["CROSSFIT", "🔥"],
   ["Pilates", "🤸"],
   ["Airfit", "🪂"],
   ["Promotion", "🎁"],

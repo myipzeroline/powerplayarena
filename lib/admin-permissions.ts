@@ -22,6 +22,14 @@ const routePermissions: Record<string, string[]> = {
   "screen-programs": ["content.manage"], rank: ["bookings.manage"], sports: ["bookings.manage"],
   classes: ["bookings.manage"], promotions: ["content.manage"], "ppa-members": ["members.manage"],
   groups: ["members.manage"],
+  // Agreements filled in at the counter and printed (เพิ่มเติม 9); price changes waiting for a manager
+  // (คูปอง 6.2: every staff member may ask, only a manager decides, checked in the route); the price list
+  // (ภาพรวม 1.6) and the staff-discount list (โปรโมชัน 7.1); member app icons and back-office menus.
+  contracts: ["sales.manage", "members.manage", "payments.manage", "reports.view"],
+  approvals: ["coupons.manage", "content.manage", "bookings.manage", "settings.manage"],
+  prices: ["content.manage", "coupons.manage", "bookings.manage"],
+  "staff-discounts": ["content.manage"],
+  icons: ["content.manage", "settings.manage"],
 };
 
 export function requiredPermissions(resource: string, method: string) {
@@ -37,5 +45,8 @@ export function canViewSlips(admin: { roleCode?: string; permissionCodes?: strin
 
 export function canAccessSection(section: string, can: (permission: string) => boolean) {
   if (section === "members") return ["members.manage", "sales.manage"].some(can);
+  // ราคาและเวลา: whoever edits one kind of price; เปิด/ปิดไอคอน: app content or system settings.
+  if (section === "prices") return ["content.manage", "coupons.manage", "bookings.manage"].some(can);
+  if (section === "icons") return ["content.manage", "settings.manage"].some(can);
   return section === "scanner" ? ["bookings.manage", "coupons.manage", "payments.manage"].some(can) : Boolean(sectionPermissions[section] && can(sectionPermissions[section]));
 }

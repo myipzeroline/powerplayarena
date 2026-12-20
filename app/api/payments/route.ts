@@ -10,7 +10,11 @@ import { findPaymentByRequest, isDuplicateEntry, requestIdPattern } from "@/lib/
 import { afterBookingPaid, type PaidNotice } from "@/lib/booking-paid";
 import { pushAfterResponse, pushText } from "@/lib/notify";
 import { memberVerification } from "@/lib/ppa-member";
-import { activeDiscount, priceWithDiscount } from "@/lib/promotions";
+import { activeDiscount, dealOffer } from "@/lib/promotions";
+import { bestOffer, pricingMetadata, type Offer } from "@/lib/pricing";
+import { claimStaffUse, staffDiscountFor, staffOffer, StaffDiscountError } from "@/lib/staff-discount";
+import { contractKindFor } from "@/lib/contract-terms";
+import { linkContract } from "@/lib/contracts";
 
 const schema = z.object({
   bookingNo: z.string().min(4).max(40).optional(),
@@ -22,6 +26,10 @@ const schema = z.object({
   itemName: z.string().trim().max(180).optional(),
   itemType: z.string().trim().max(64).optional(),
   requestId: z.string().regex(requestIdPattern).optional(),
+  // The agreement accepted just before paying (memberships and personal trainer packages, app/api/contracts).
+  contractId: z.number().int().positive().optional(),
+  // โปรโมชัน 7.1: a staff-discount use is spent only when the member chose to use it on this purchase.
+  useStaffDiscount: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
@@ -57,12 +65,21 @@ export async function POST(req: Request) {
   if (catalogItem?.memberOnly && !verified) {
     return NextResponse.json({ code: "MEMBER_VERIFY_REQUIRED", message: "ยืนยันรหัสสมาชิก PPA และรหัส OTP ก่อนซื้อแพ็กเกจนี้" }, { status: 403 });
   }
-  // A weekly discount deal the member claimed takes its percent off packages in its scope.
-  const priced = catalogItem ? priceWithDiscount(catalogItem.amount, catalogItem.scope, catalogItem.scope ? await activeDiscount(query, user.id) : null) : null;
+  // One price, the lowest offer the member holds (lib/pricing.ts): the promotion price, the weekly deal
+  // they claimed or their staff discount; offers never stack. A Member-price package is its own promotion.
+  let priced: Offer | null = null;
+  if (catalogItem) {
+    const read = (sql: string, params?: unknown[]) => query(sql, params);
+    const offers = catalogItem.scope && !catalogItem.memberOnly ? [dealOffer(await activeDiscount(read, user.id)), input.useStaffDiscount ? staffOffer(await staffDiscountFor(read, user.id)) : null] : [];
+    priced = catalogItem.memberOnly ? { pricing: "member", amount: catalogItem.amount, regular: catalogItem.amount } : bestOffer(catalogItem.prices ?? { price: catalogItem.amount }, catalogItem.scope, offers);
+  }
   const amount = Number(booking?.amount ?? priced?.amount ?? 0);
   input.itemName = catalogItem?.itemName || input.itemName;
   input.itemType = catalogItem?.itemType || "booking";
   if (!amount) return NextResponse.json({ message: "ยอดชำระไม่ถูกต้อง" }, { status: 400 });
+  // A membership or personal trainer package is paid after its agreement is filled in and accepted.
+  const contractKind = catalogItem ? contractKindFor(catalogItem.itemType) : null;
+  if (contractKind && !input.contractId) return NextResponse.json({ code: "CONTRACT_REQUIRED", kind: contractKind, message: "กรอกและยอมรับสัญญาก่อนชำระเงิน" }, { status: 409 });
 
   const paymentNo = createPublicId("PAY");
   const conn = await pool.getConnection();
@@ -91,13 +108,17 @@ export async function POST(req: Request) {
       }
     }
     const paid = input.method === "wallet";
+    // The staff discount's uses are counted under the person's row lock, so the last use is spent once.
+    if (priced?.pricing === "staff") await claimStaffUse(conn, user.id);
     // Snapshot the catalog terms so staff approval later grants exactly what was sold.
     const metadata = {
       itemName: input.itemName || null,
       itemType: input.itemType || (booking ? "booking" : null),
       ...(catalogItem?.contentId ? { contentId: catalogItem.contentId } : {}),
+      ...(catalogItem?.trainerId ? { trainerId: catalogItem.trainerId } : {}),
       ...(catalogItem && Object.keys(catalogItem.grant).length ? { grant: catalogItem.grant } : {}),
-      ...(priced?.discount ? { discount: priced.discount } : {}),
+      ...(priced ? pricingMetadata(priced) : {}),
+      ...(priced?.pricing === "deal" ? { discount: { deal: priced.detail?.discountDeal, percent: priced.percent, original: priced.regular } } : {}),
       ...(verified ? { ppaMemberNo: verified.memberNo } : {}),
     };
     const [paymentResult] = await conn.execute(
@@ -105,6 +126,10 @@ export async function POST(req: Request) {
       [paymentNo, user.id, booking?.id ?? null, input.method, amount, paid ? "paid" : "created", createPublicId("REF"), input.requestId || null, JSON.stringify(metadata), paid ? new Date() : null],
     );
     const paymentId = Number((paymentResult as { insertId?: number }).insertId || 0) || null;
+    if (contractKind && paymentId && !(await linkContract(conn, { contractId: Number(input.contractId), userId: user.id, paymentId, kind: contractKind, itemName: input.itemName, amount }))) {
+      await conn.rollback();
+      return NextResponse.json({ code: "CONTRACT_REQUIRED", kind: contractKind, message: "กรอกและยอมรับสัญญาก่อนชำระเงิน" }, { status: 409 });
+    }
     if (paid) {
       await conn.execute("UPDATE wallet_accounts SET balance = balance - ?, coin_balance = coin_balance + 1, point_balance = point_balance + ? WHERE user_id = ?", [
         amount,
@@ -134,9 +159,10 @@ export async function POST(req: Request) {
     }
     await conn.commit();
     for (const notice of paidNotices) pushAfterResponse(notice.userId, pushText(notice.title, notice.body));
-    return NextResponse.json({ paymentNo, status: paid ? "paid" : "created", amount, ...(priced?.discount ? { discount: priced.discount } : {}) }, { status: 201 });
+    return NextResponse.json({ paymentNo, status: paid ? "paid" : "created", amount, ...(priced && priced.pricing !== "regular" ? { pricing: priced.pricing, regularPrice: priced.regular } : {}), ...(priced?.pricing === "deal" ? { discount: { deal: priced.detail?.discountDeal, percent: priced.percent, original: priced.regular } } : {}) }, { status: 201 });
   } catch (error) {
     await conn.rollback();
+    if (error instanceof StaffDiscountError) return NextResponse.json({ code: "STAFF_DISCOUNT_USED", message: "ใช้สิทธิ์ส่วนลดพนักงานครบแล้วในปีนี้" }, { status: 409 });
     const winner = isDuplicateEntry(error) ? await findPaymentByRequest(conn, user.id, input.requestId) : null;
     if (winner) return NextResponse.json({ ...winner, replayed: true });
     throw error;

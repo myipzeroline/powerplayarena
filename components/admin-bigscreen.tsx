@@ -23,6 +23,7 @@ const copy = {
     titleEn: "ชื่อภาษาอังกฤษ (ไม่บังคับ)", subtitleEn: "รายละเอียดภาษาอังกฤษ (ไม่บังคับ)",
     upcoming: "รายการที่กำลังจะมาถึง", past: "7 วันที่ผ่านมา", none: "ยังไม่มีรายการ", live: "กำลังออกอากาศ", cancelled: "ยกเลิกแล้ว",
     remove: "เอาออกจากผัง", removeTitle: "เอารายการนี้ออกจากผัง?", removeMessage: "สมาชิกจะไม่เห็นรายการนี้ในหน้า Big Screen Live", restore: "นำกลับมา",
+    addTitle: "เพิ่มรายการนี้ในผัง?", editTitle: "บันทึกการแก้ไขรายการนี้?", restoreTitle: "นำรายการนี้กลับมาในผัง?",
     saved: "บันทึกรายการแล้ว", removed: "เอารายการออกจากผังแล้ว", failed: "บันทึกไม่สำเร็จ", loadFailed: "โหลดผังรายการไม่สำเร็จ", retry: "ลองใหม่",
     hint: "เวลาเป็นเวลาประเทศไทย รายการยาวได้ไม่เกิน 12 ชั่วโมง ถ้าจบหลังเที่ยงคืนให้แยกเป็น 2 รายการ",
   },
@@ -34,6 +35,7 @@ const copy = {
     titleEn: "English title (optional)", subtitleEn: "English details (optional)",
     upcoming: "Coming up", past: "Last 7 days", none: "No programs yet", live: "On air", cancelled: "Cancelled",
     remove: "Take off the guide", removeTitle: "Take this program off the guide?", removeMessage: "Members will no longer see it under Big Screen Live", restore: "Put back",
+    addTitle: "Add this program to the guide?", editTitle: "Save changes to this program?", restoreTitle: "Put this program back on the guide?",
     saved: "Program saved", removed: "Program taken off the guide", failed: "Could not save", loadFailed: "Could not load the guide", retry: "Try again",
     hint: "Times are Thailand time. A program can last up to 12 hours; split one that ends after midnight.",
   },
@@ -87,6 +89,7 @@ export function AdminBigScreen({ lang }: { lang: Lang }) {
   const submit = async () => {
     if (!form) return;
     setFormError("");
+    if (!(await confirm({ title: form.id ? t.editTitle : t.addTitle, details: [[t.programTitle, form.title], [t.date, `${form.date} ${form.from}–${form.to}`], [t.zone, form.zone]], confirmLabel: t.save }))) return;
     const body = { ...(form.id ? { id: form.id } : {}), title: form.title, subtitle: form.subtitle, icon: form.icon, zone: form.zone, startsAt: `${form.date} ${form.from}`, endsAt: `${form.date} ${form.to}`, titleEn: form.titleEn, subtitleEn: form.subtitleEn };
     const sent = await send<{ programs: Program[] }>("/api/admin/screen-programs", { method: form.id ? "PUT" : "POST", body: JSON.stringify(body) });
     if (!sent.ok) return setFormError(sent.message || t.failed);
@@ -102,6 +105,7 @@ export function AdminBigScreen({ lang }: { lang: Lang }) {
     notify("success", t.removed);
   };
   const restore = async (program: Program) => {
+    if (!(await confirm({ title: t.restoreTitle, details: [[t.programTitle, program.title], [t.date, `${program.startsAt} – ${program.endsAt.slice(11)}`]], confirmLabel: t.restore }))) return;
     const english = englishOf(program.metadata);
     const sent = await send<{ programs: Program[] }>("/api/admin/screen-programs", { method: "PUT", body: JSON.stringify({ id: program.id, title: program.title, subtitle: program.subtitle || "", icon: program.icon, zone: program.zone, startsAt: program.startsAt, endsAt: program.endsAt, titleEn: english.title || "", subtitleEn: english.subtitle || "", status: "active" }) });
     if (!sent.ok) return notify("error", sent.message || t.failed);

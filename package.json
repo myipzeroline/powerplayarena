@@ -30,7 +30,7 @@
     "jsqr": "^1.4.0",
     "lucide-react": "^1.44.0",
     "mysql2": "latest",
-    "next": "^16.3.4",
+    "next": "^16.4.6",
     "postcss": "^8.5.26",
     "qrcode": "^1.5.4",
     "react": "latest",
@@ -46,7 +46,7 @@
     "@types/react-dom": "latest",
     "esbuild": "^0.28.2",
     "eslint": "latest",
-    "eslint-config-next": "^16.3.4",
+    "eslint-config-next": "^16.4.6",
     "typescript": "latest"
   }
 }

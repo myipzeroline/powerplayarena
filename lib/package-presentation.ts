@@ -115,16 +115,23 @@ export function addMonthsClamped(time: number, months: number) {
   return moved - shift;
 }
 
-// 12-month plans may pause twice and 6-month plans once, unless the plan says otherwise.
+// Pauses a package allows (Freeze, สัญญาสมัครสมาชิก ข้อ 3.2): yearly packages once per contract, shorter
+// ones never. A package sold with its own count (metadata.pausesAllowed, copied at purchase) keeps it.
 export function pausesAllowedFor(meta: Record<string, unknown>, startsAt: unknown, endsAt: unknown) {
   const explicit = meta.pausesAllowed;
   if (typeof explicit === "number" && Number.isInteger(explicit) && explicit >= 0 && explicit <= 4) return explicit;
   const declared = typeof meta.months === "number" && Number.isInteger(meta.months) && meta.months >= 1 && meta.months <= 36 ? meta.months : undefined;
   const span = (wallClockTime(endsAt) - wallClockTime(startsAt)) / 86_400_000 / 30.4;
   const months = declared ?? (Number.isFinite(span) ? Math.round(span) : 0);
-  if (months >= 12) return 2;
-  if (months >= 6) return 1;
-  return 0;
+  return months >= 12 ? 1 : 0;
+}
+
+// Freeze notice (ข้อ 3.2 "แจ้งล่วงหน้าอย่างน้อย 7 วัน"): the earliest and latest first day of a pause.
+export const PAUSE_MIN_LEAD_DAYS = 7;
+export const PAUSE_MAX_LEAD_DAYS = 60;
+export function pauseStartWindow(today: string, leadDays = PAUSE_MIN_LEAD_DAYS) {
+  const lead = Number.isInteger(leadDays) && leadDays >= 0 && leadDays <= 30 ? leadDays : PAUSE_MIN_LEAD_DAYS;
+  return { earliest: addCalendarDays(today, lead), latest: addCalendarDays(today, Math.max(lead, PAUSE_MAX_LEAD_DAYS)) };
 }
 
 // Bangkok calendar day of a slot relative to now, for "วันนี้ / พรุ่งนี้" labels.

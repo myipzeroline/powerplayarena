@@ -5,12 +5,12 @@ import { query } from "@/lib/db";
 import { maskPromptPayTarget, promptPayPayload, promptPayTargetValid } from "@/lib/promptpay";
 import { checkRateLimit, clientIp, secureResponse } from "@/lib/security";
 
-type PaymentRow = { paymentNo: string; amount: number; status: string; method: string; itemName?: string | null; slipUploadedAt?: string | null; bookingId?: number | null; bookingStatus?: string | null; holdSeconds?: number | null; qrSeconds?: number | null; original?: string | null };
+type PaymentRow = { paymentNo: string; amount: number; status: string; method: string; itemName?: string | null; slipUploadedAt?: string | null; bookingId?: number | null; bookingStatus?: string | null; holdSeconds?: number | null; qrSeconds?: number | null; original?: string | null; pricing?: string | null };
 
 // A QR shown for a package or coupon is valid for 15 minutes ("QR หมดอายุใน 14:59"); the member can ask
 // for a fresh one (POST) while the request is open. A court or class booking shows its 15-minute hold.
 export const QR_MINUTES = 15;
-const paymentSql = `SELECT p.payment_no paymentNo, p.amount, p.status, p.method, JSON_UNQUOTE(JSON_EXTRACT(p.metadata, '$.itemName')) itemName, JSON_VALUE(p.metadata, '$.discount.original') original, p.slip_uploaded_at slipUploadedAt, p.booking_id bookingId, b.status bookingStatus, TIMESTAMPDIFF(SECOND, NOW(), b.expires_at) holdSeconds, TIMESTAMPDIFF(SECOND, NOW(), DATE_ADD(COALESCE(CAST(JSON_VALUE(p.metadata, '$.qrIssuedAt') AS DATETIME), p.created_at), INTERVAL ${QR_MINUTES} MINUTE)) qrSeconds FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id WHERE p.payment_no = ? AND p.user_id = ? LIMIT 1`;
+const paymentSql = `SELECT p.payment_no paymentNo, p.amount, p.status, p.method, JSON_UNQUOTE(JSON_EXTRACT(p.metadata, '$.itemName')) itemName, COALESCE(JSON_VALUE(p.metadata, '$.regularPrice'), JSON_VALUE(p.metadata, '$.discount.original')) original, JSON_VALUE(p.metadata, '$.pricing') pricing, p.slip_uploaded_at slipUploadedAt, p.booking_id bookingId, b.status bookingStatus, TIMESTAMPDIFF(SECOND, NOW(), b.expires_at) holdSeconds, TIMESTAMPDIFF(SECOND, NOW(), DATE_ADD(COALESCE(CAST(JSON_VALUE(p.metadata, '$.qrIssuedAt') AS DATETIME), p.created_at), INTERVAL ${QR_MINUTES} MINUTE)) qrSeconds FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id WHERE p.payment_no = ? AND p.user_id = ? LIMIT 1`;
 
 // PromptPay QR with the exact amount of the member's own unpaid payment.
 export async function GET(req: NextRequest) {
@@ -58,6 +58,8 @@ export async function GET(req: NextRequest) {
     slipUploadedAt: payment.slipUploadedAt || null,
     holdSeconds: awaitingSlip ? holdSeconds : null,
     original: Number.isFinite(original) && original > amount ? original : null,
+    // Which offer lowered it (lib/pricing.ts): promotion, deal (weekly deal), staff or member.
+    pricing: Number.isFinite(original) && original > amount ? payment.pricing || "deal" : null,
   }));
 }
 

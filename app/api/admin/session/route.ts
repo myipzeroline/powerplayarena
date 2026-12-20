@@ -36,9 +36,17 @@ export async function POST(request: NextRequest) {
   const admin = adminRows[0];
   const dummyHash = `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
   const passwordOk = await verifyPassword(body.password, admin?.passwordHash || dummyHash);
+  // Sign-in history (เพิ่มเติม 9 "ประวัติการเข้าใช้งาน"): every sign-in and every wrong password of an
+  // existing account, with the address and browser. A history write never blocks signing in.
+  const agent = (request.headers.get("user-agent") || "").slice(0, 160);
+  if (admin && !passwordOk) {
+    await query("INSERT INTO admin_audit_logs (staff_id, action, target_type, target_id, metadata) VALUES (?, 'admin.login_failed', 'staff', ?, ?)", [admin.id, String(admin.id), JSON.stringify({ ip, agent })]).catch(() => {});
+  }
   if (!admin || !passwordOk) {
     return jsonError("Admin access denied", 401);
   }
+  await query("UPDATE admin_staff SET last_login_at = NOW() WHERE id = ?", [admin.id]).catch(() => {});
+  await query("INSERT INTO admin_audit_logs (staff_id, action, target_type, target_id, metadata) VALUES (?, 'admin.login', 'staff', ?, ?)", [admin.id, String(admin.id), JSON.stringify({ ip, agent })]).catch(() => {});
 
   const response = NextResponse.json({ ok: true });
   response.cookies.set(adminSessionCookieName(), createAdminSessionCookie(admin.id, admin.passwordHash), adminSessionCookieOptions());

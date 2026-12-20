@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, Info, RefreshCw, TriangleAlert } from "lucide-react";
+import { AdminDialog } from "@/components/admin-dialog";
 import { AdminNotice } from "@/components/admin-notice";
-import type { Breakdown, DashboardSnapshot, DayTotal, QueuePayment, ScheduleRow } from "@/lib/admin-dashboard";
+import type { Breakdown, DashboardSnapshot, DayTotal, QueuePayment, ScheduleRow, SplitRow, TrendSeries } from "@/lib/admin-dashboard";
 
 type Lang = "th" | "en";
-type Tab = "bookings" | "members" | "reports" | "system";
+type Tab = "bookings" | "members" | "reports" | "system" | "coupons" | "prices";
 type Tone = "ok" | "info" | "warn" | "bad";
 
 const copy = {
@@ -14,7 +15,14 @@ const copy = {
     loading: "กำลังโหลดภาพรวม...", loadFailed: "โหลดภาพรวมไม่สำเร็จ", retry: "ลองใหม่",
     attention: "ต้องทำตอนนี้", allClear: "เรียบร้อย", view: "ดูรายการ", open: "เปิด",
     slips: "สลิปรอตรวจ", slipsHint: (wait: string) => `สลิปที่รอนานสุด ${wait}`, unpaid: "รอชำระ ยังไม่ส่งสลิป", unpaidHint: "สมาชิกชำระที่เคาน์เตอร์หรือยกเลิกเองได้",
-    refunds: "รอคืนเงิน", refundsHint: "โอนคืนแล้วกดบันทึกคืนเงินแล้ว", expiring: "แพ็กเกจหมดใน 7 วัน", expiringHint: "ติดต่อเสนอต่ออายุ",
+    refunds: "รอคืนเงิน", refundsHint: "โอนคืนแล้วกดบันทึกคืนเงินแล้ว", expiring: (days: number) => `แพ็กเกจหมดใน ${days} วัน`, expiringHint: "ติดต่อเสนอต่ออายุ",
+    approvals: "คำขออนุมัติราคา", approvalsHint: "ตรวจราคาที่พนักงานขอแก้ แล้วอนุมัติหรือปฏิเสธ", scoped: "แสดงเฉพาะรายการในบริการที่บัญชีนี้ดูแล",
+    trend: "สรุปรายวัน 30 วันล่าสุด", trendHint: "แตะหรือชี้ที่แท่งเพื่อดูตัวเลขของวันนั้น", trendTable: "ดูสรุปเป็นตาราง", trendCharts: "ดูสรุปเป็นกราฟ",
+    series: { visits: "คนเข้าใช้บริการ", bookings: "การจองที่ยืนยันแล้ว", sales: "ยอดขาย", newMembers: "สมาชิกใหม่" } as Record<string, string>,
+    unit: { visits: "คน", bookings: "รายการ", sales: "฿", newMembers: "คน" } as Record<string, string>,
+    total30: "รวม 30 วัน", todayIs: "วันนี้",
+    split: "แยกตามราคาที่จ่าย", splitHint: "สมาชิกที่มีแพ็กเกจใช้งานอยู่ แยกตามราคาที่ซื้อ", regular: "สมาชิกจ่ายปกติ", promotion: "สมาชิกโปรโมชัน", noPackage: "ยังไม่มีแพ็กเกจ",
+    splitOpen: "ดูรายชื่อแยกประเภท", pricing: { promotion: "ราคาโปรโมชัน", deal: "ดีลประจำสัปดาห์", staff: "ส่วนลดพนักงาน", member: "ราคา Member", regular: "ราคาปกติ" } as Record<string, string>, close: "ปิด", until: "ถึง",
     maintenance: "สนามปิดซ่อม", maintenanceHint: (total: number) => `จากทั้งหมด ${total} สนาม`, system: "รายการระบบที่ต้องตรวจ", systemHint: "ความปลอดภัยและการตั้งค่า",
     queue: "รายการรอยืนยันและรอคืนเงิน",
     today: "วันนี้", visits: "เข้าใช้บริการ", bookingsToday: "การจองวันนี้", checkedIn: (n: number) => `เข้าใช้แล้ว ${n}`, salesToday: "ยอดขายวันนี้", newMembers: "สมาชิกใหม่",
@@ -26,7 +34,7 @@ const copy = {
     daily: "ยอดขาย 30 วันล่าสุด", showTable: "ดูเป็นตาราง", showChart: "ดูเป็นกราฟ", date: "วันที่", amount: "ยอดขาย", count: "รายการ", transactions: "รายการ",
     byCategory: "ยอดขายตามประเภท", byChannel: "เงินเข้าตามช่องทาง", noSales: "ยังไม่มียอดในเดือนนี้",
     members: "สมาชิก", activeMembers: "สมาชิกทั้งหมด", withMembership: "มีแพ็กเกจใช้งาน", newThisMonth: "สมาชิกใหม่เดือนนี้",
-    expiringTitle: "แพ็กเกจที่จะหมดใน 7 วัน", noExpiring: "ไม่มีแพ็กเกจที่จะหมดใน 7 วัน", endsIn: (date: string, days: number) => `หมด ${date} · ${days <= 0 ? "วันนี้" : `อีก ${days} วัน`}`,
+    expiringTitle: (days: number) => `แพ็กเกจที่จะหมดใน ${days} วัน (โทรเสนอต่ออายุ)`, noExpiring: (days: number) => `ไม่มีแพ็กเกจที่จะหมดใน ${days} วัน`, endsIn: (date: string, days: number) => `หมด ${date} · ${days <= 0 ? "วันนี้" : `อีก ${days} วัน`}`,
     waitMinutes: (m: number) => (m < 60 ? `${m} นาที` : m < 1440 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${Math.floor(m / 1440)} วัน ${Math.floor((m % 1440) / 60)} ชม.`),
   },
   en: {
@@ -34,7 +42,14 @@ const copy = {
     loading: "Loading the overview...", loadFailed: "Could not load the overview", retry: "Try again",
     attention: "Needs attention", allClear: "All clear", view: "View", open: "Open",
     slips: "Slips to check", slipsHint: (wait: string) => `Oldest slip waiting ${wait}`, unpaid: "Awaiting payment, no slip yet", unpaidHint: "Members can pay at the counter or cancel",
-    refunds: "Refunds due", refundsHint: "Transfer back, then record the refund", expiring: "Packages ending in 7 days", expiringHint: "Call to offer a renewal",
+    refunds: "Refunds due", refundsHint: "Transfer back, then record the refund", expiring: (days: number) => `Packages ending in ${days} days`, expiringHint: "Call to offer a renewal",
+    approvals: "Price approvals", approvalsHint: "Check the prices staff asked to change, then approve or reject", scoped: "Showing the service areas this account looks after",
+    trend: "Daily summary, last 30 days", trendHint: "Point at or tap a bar to see that day", trendTable: "Show summary table", trendCharts: "Show summary charts",
+    series: { visits: "Visitors", bookings: "Confirmed bookings", sales: "Sales", newMembers: "New members" } as Record<string, string>,
+    unit: { visits: "people", bookings: "bookings", sales: "฿", newMembers: "people" } as Record<string, string>,
+    total30: "30-day total", todayIs: "Today",
+    split: "By price paid", splitHint: "Members with a package in force, by the price they bought it at", regular: "Regular price", promotion: "Promotion", noPackage: "No package yet",
+    splitOpen: "See the lists", pricing: { promotion: "Promotion price", deal: "Weekly deal", staff: "Staff discount", member: "Member price", regular: "Regular price" } as Record<string, string>, close: "Close", until: "until",
     maintenance: "Courts in maintenance", maintenanceHint: (total: number) => `Out of ${total} courts`, system: "System items to review", systemHint: "Security and settings",
     queue: "Waiting payments and refunds due",
     today: "Today", visits: "Visits", bookingsToday: "Bookings today", checkedIn: (n: number) => `${n} checked in`, salesToday: "Sales today", newMembers: "New members",
@@ -46,7 +61,7 @@ const copy = {
     daily: "Sales, last 30 days", showTable: "Show table", showChart: "Show chart", date: "Date", amount: "Sales", count: "Orders", transactions: "orders",
     byCategory: "Sales by type", byChannel: "Cash in by channel", noSales: "No sales this month yet",
     members: "Members", activeMembers: "All members", withMembership: "With an active package", newThisMonth: "New this month",
-    expiringTitle: "Packages ending in 7 days", noExpiring: "No packages end in the next 7 days", endsIn: (date: string, days: number) => `Ends ${date} · ${days <= 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`}`,
+    expiringTitle: (days: number) => `Packages ending in ${days} days (call to renew)`, noExpiring: (days: number) => `No packages end in the next ${days} days`, endsIn: (date: string, days: number) => `Ends ${date} · ${days <= 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`}`,
     waitMinutes: (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`),
   },
 };
@@ -80,6 +95,7 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
   const c = copy[lang];
   const locale = lang === "th" ? "th-TH" : "en-GB";
   const [snapshot, setSnapshot] = useState(initial);
+  const [splitOpen, setSplitOpen] = useState<"regular" | "promotion" | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -133,7 +149,8 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
   const clock = (iso: string) => new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
   const dayLabel = (day: string, long = false) => new Date(`${day}T12:00:00+07:00`).toLocaleDateString(locale, long ? { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Bangkok" } : { day: "numeric", month: "short", timeZone: "Asia/Bangkok" });
   const now = Date.parse(snapshot.generatedAt);
-  const { queue, sales, schedule, bookingsToday, courts, members } = snapshot;
+  const { queue, sales, schedule, bookingsToday, courts, members, trend, approvals } = snapshot;
+  const expiringDays = members?.expiringDays ?? 14;
 
   const onQueueChange = (payments: QueuePayment[]) => {
     // Show the decision at once, then reload the counts.
@@ -152,7 +169,8 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
     actions.push({ key: "unpaid", label: c.unpaid, hint: unpaid ? c.unpaidHint : c.allClear, count: unpaid, tone: unpaid ? "info" : "ok", go: unpaid ? () => scrollTo("dash-queue") : undefined, goLabel: c.view });
     actions.push({ key: "refunds", label: c.refunds, hint: queue.refundsDue ? c.refundsHint : c.allClear, count: queue.refundsDue, tone: queue.refundsDue ? "bad" : "ok", go: queue.refundsDue ? () => scrollTo("dash-queue") : undefined, goLabel: c.view });
   }
-  if (members) actions.push({ key: "expiring", label: c.expiring, hint: members.expiring.length ? c.expiringHint : c.allClear, count: members.expiring.length, tone: members.expiring.length ? "info" : "ok", go: members.expiring.length ? () => scrollTo("dash-members") : undefined, goLabel: c.view });
+  if (approvals) actions.push({ key: "approvals", label: c.approvals, hint: approvals.pending ? c.approvalsHint : c.allClear, count: approvals.pending, tone: approvals.pending ? "warn" : "ok", go: approvals.pending ? () => onNavigate("prices") : undefined, goLabel: c.open });
+  if (members) actions.push({ key: "expiring", label: c.expiring(expiringDays), hint: members.expiring.length ? c.expiringHint : c.allClear, count: members.expiring.length, tone: members.expiring.length ? "info" : "ok", go: members.expiring.length ? () => scrollTo("dash-members") : undefined, goLabel: c.view });
   if (courts) actions.push({ key: "maintenance", label: c.maintenance, hint: c.maintenanceHint(courts.total), count: courts.maintenance, tone: courts.maintenance ? "warn" : "ok", go: courts.maintenance ? () => onNavigate("bookings") : undefined, goLabel: c.open });
   if (systemIssues !== null) actions.push({ key: "system", label: c.system, hint: systemIssues ? c.systemHint : c.allClear, count: systemIssues, tone: systemIssues ? "warn" : "ok", go: systemIssues ? () => onNavigate("system") : undefined, goLabel: c.open });
 
@@ -173,7 +191,7 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
 
       <div className="dash-top">
         {actions.length ? (
-          <section className="dash-panel" aria-labelledby="dash-attention">
+          <section className="dash-panel" data-tone="overview" aria-labelledby="dash-attention">
             <h2 id="dash-attention">{c.attention}</h2>
             <ul className="dash-actions">
               {actions.map((action) => (
@@ -188,13 +206,13 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
           </section>
         ) : null}
 
-        <section className="dash-panel" aria-labelledby="dash-today">
+        <section className="dash-panel" data-tone="counter" aria-labelledby="dash-today">
           <h2 id="dash-today">{c.today}</h2>
-          <dl className="dash-figures">
-            <div><dt>{c.visits}</dt><dd>{snapshot.visitsToday.toLocaleString(locale)}</dd></div>
-            {bookingsToday ? <div><dt>{c.bookingsToday}</dt><dd>{bookingsToday.total.toLocaleString(locale)}<small>{c.checkedIn(bookingsToday.checkedIn)}</small></dd></div> : null}
-            {sales ? <div><dt>{c.salesToday}</dt><dd>{baht(sales.today)}</dd></div> : null}
-            {members ? <div><dt>{c.newMembers}</dt><dd>{members.newToday.toLocaleString(locale)}</dd></div> : null}
+          <dl className="dash-figures metric">
+            <div data-metric="visits"><dt>{c.visits}</dt><dd>{snapshot.visitsToday.toLocaleString(locale)}</dd></div>
+            {bookingsToday ? <div data-metric="bookings"><dt>{c.bookingsToday}</dt><dd>{bookingsToday.total.toLocaleString(locale)}<small>{c.checkedIn(bookingsToday.checkedIn)}</small></dd></div> : null}
+            {sales ? <div data-metric="sales"><dt>{c.salesToday}</dt><dd>{baht(sales.today)}</dd></div> : null}
+            {members ? <div data-metric="newMembers"><dt>{c.newMembers}</dt><dd>{members.newToday.toLocaleString(locale)}</dd></div> : null}
           </dl>
           {courts ? <p className="dash-courts">{c.courts(courts.available, courts.total, courts.maintenance)}</p> : null}
           {schedule ? (
@@ -213,15 +231,18 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
         </section>
       </div>
 
+      {trend?.length ? <TrendPanel series={trend} c={c} locale={locale} baht={baht} dayLabel={dayLabel} /> : null}
+
       {queue ? (
-        <section className="dash-panel" id="dash-queue" aria-labelledby="dash-queue-title">
+        <section className="dash-panel" data-tone="sales" id="dash-queue" aria-labelledby="dash-queue-title">
           <h2 id="dash-queue-title">{c.queue}</h2>
+          {queue.scoped ? <p className="dash-scope-note">{c.scoped}</p> : null}
           <div className="dash-queue">{renderQueue(queue.rows, onQueueChange)}</div>
         </section>
       ) : null}
 
       {sales ? (
-        <section className="dash-panel" aria-labelledby="dash-month">
+        <section className="dash-panel" data-tone="reports" aria-labelledby="dash-month">
           <h2 id="dash-month">{c.month}</h2>
           <dl className="dash-figures noted">
             <div><dt>{c.sales}<small>{c.salesNote}</small></dt><dd>{baht(sales.month)}<small className={sales.change === null ? "" : sales.change >= 0 ? "up" : "down"}>{sales.change === null ? c.noBaseline : c.change(sales.change)}</small></dd></div>
@@ -240,14 +261,24 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
       ) : null}
 
       {members ? (
-        <section className="dash-panel" id="dash-members" aria-labelledby="dash-members-title">
+        <section className="dash-panel" data-tone="activity" id="dash-members" aria-labelledby="dash-members-title">
           <h2 id="dash-members-title">{c.members}</h2>
           <dl className="dash-figures">
-            <div><dt>{c.activeMembers}</dt><dd>{members.active.toLocaleString(locale)}</dd></div>
+            <div>
+              <dt>{c.activeMembers}</dt>
+              <dd>{members.split ? <button type="button" className="dash-figure-button" aria-haspopup="dialog" onClick={() => setSplitOpen("regular")}>{members.active.toLocaleString(locale)}<small>{c.splitOpen}</small></button> : members.active.toLocaleString(locale)}</dd>
+            </div>
             <div><dt>{c.withMembership}</dt><dd>{members.withMembership.toLocaleString(locale)}</dd></div>
             <div><dt>{c.newThisMonth}</dt><dd>{members.newMonth.toLocaleString(locale)}</dd></div>
           </dl>
-          <h3>{c.expiringTitle}</h3>
+          {members.split ? (
+            <div className="dash-split" role="group" aria-label={c.split}>
+              <button type="button" className="dash-split-item regular" onClick={() => setSplitOpen("regular")}><span>{c.regular}</span><b>{members.split.regular.toLocaleString(locale)}</b></button>
+              <button type="button" className="dash-split-item promotion" onClick={() => setSplitOpen("promotion")}><span>{c.promotion}</span><b>{members.split.promotion.toLocaleString(locale)}</b></button>
+              <div className="dash-split-item none"><span>{c.noPackage}</span><b>{Math.max(0, members.active - members.split.regular - members.split.promotion).toLocaleString(locale)}</b></div>
+            </div>
+          ) : null}
+          <h3>{c.expiringTitle(expiringDays)}</h3>
           {members.expiring.length ? (
             <ul className="dash-people">
               {members.expiring.map((row) => {
@@ -262,11 +293,116 @@ export function AdminDashboard({ initial, lang, systemIssues, onNavigate, render
                 );
               })}
             </ul>
-          ) : <p className="dash-empty">{c.noExpiring}</p>}
+          ) : <p className="dash-empty">{c.noExpiring(expiringDays)}</p>}
           <button type="button" className="dash-link" onClick={() => onNavigate("members")}>{lang === "th" ? "ไปหน้าสมาชิก" : "Open members"}</button>
         </section>
       ) : null}
+      {splitOpen && members?.split ? <SplitDialog open={splitOpen} split={members.split} c={c} locale={locale} baht={baht} onTab={setSplitOpen} onClose={() => setSplitOpen(null)} /> : null}
     </div>
+  );
+}
+
+// สมาชิก › แยกประเภท (ภาพรวม 1.4): members with a package in force who paid the regular price, and those on a
+// promotion (promotion price, weekly deal, staff discount or Member price), with what they paid.
+function SplitDialog({ open, split, c, locale, baht, onTab, onClose }: { open: "regular" | "promotion"; split: { regular: number; promotion: number; regularRows: SplitRow[]; promotionRows: SplitRow[] }; c: (typeof copy)[Lang]; locale: string; baht: (value: number) => string; onTab: (tab: "regular" | "promotion") => void; onClose: () => void }) {
+  const rows = open === "regular" ? split.regularRows : split.promotionRows;
+  return (
+    <AdminDialog onClose={onClose}>
+      <section className="admin-modal dash-split-dialog">
+        <header><div><small>{c.members}</small><h2>{c.split}</h2><span>{c.splitHint}</span></div><button type="button" aria-label={c.close} onClick={onClose}>×</button></header>
+        <div className="admin-segment" role="tablist" aria-label={c.split}>
+          <button type="button" role="tab" aria-selected={open === "regular"} className={open === "regular" ? "on" : ""} onClick={() => onTab("regular")}>{c.regular} · {split.regular.toLocaleString(locale)}</button>
+          <button type="button" role="tab" aria-selected={open === "promotion"} className={open === "promotion" ? "on" : ""} onClick={() => onTab("promotion")}>{c.promotion} · {split.promotion.toLocaleString(locale)}</button>
+        </div>
+        {rows.length ? (
+          <ul className="dash-people">
+            {rows.map((row) => (
+              <li key={row.userId}>
+                <div><b>{row.displayName}</b><small>{row.memberCode} · {row.planName} · {c.until} {new Date(row.endsAt).toLocaleDateString(locale, { day: "numeric", month: "short", year: "2-digit", timeZone: "Asia/Bangkok" })}</small></div>
+                <span>{baht(row.amount)}{row.pricing !== "regular" ? ` · ${c.pricing[row.pricing] || row.pricing}` : ""}</span>
+                {row.phone ? <a href={`tel:${row.phone.replace(/[^\d+]/g, "")}`}>{row.phone}</a> : <span className="dash-muted">-</span>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="dash-empty">-</p>}
+      </section>
+    </AdminDialog>
+  );
+}
+
+// สรุปรายวัน (ภาพรวม 1.2): one small chart per figure over the same 30 days, each on its own scale (no
+// shared axis between people and baht), the title naming it and the 30-day total beside it. The colour
+// marks the figure (as on the day's figures above); the title, not the colour, says which it is. A
+// focused or pointed bar shows that day; the table view lists every day.
+function TrendPanel({ series, c, locale, baht, dayLabel }: { series: TrendSeries[]; c: (typeof copy)[Lang]; locale: string; baht: (value: number) => string; dayLabel: (day: string) => string }) {
+  const [asTable, setAsTable] = useState(false);
+  const days = series[0]?.days.map((day) => day.day) ?? [];
+  const format = (item: TrendSeries, value: number) => (item.key === "sales" ? baht(value) : `${value.toLocaleString(locale)} ${c.unit[item.key]}`);
+  return (
+    <section className="dash-panel" data-tone="reports" aria-labelledby="dash-trend-title">
+      <div className="dash-trend-head">
+        <h2 id="dash-trend-title">{c.trend}</h2>
+        <button type="button" className="dash-link" aria-pressed={asTable} onClick={() => setAsTable((value) => !value)}>{asTable ? c.trendCharts : c.trendTable}</button>
+      </div>
+      {asTable ? (
+        <div className="dash-chart-table">
+          <table>
+            <thead><tr><th>{c.date}</th>{series.map((item) => <th key={item.key} className="num">{c.series[item.key]}</th>)}</tr></thead>
+            <tbody>{[...days].reverse().map((day) => <tr key={day}><td>{dayLabel(day)}</td>{series.map((item) => { const row = item.days.find((entry) => entry.day === day); return <td key={item.key} className="num">{row ? format(item, row.total) : "-"}</td>; })}</tr>)}</tbody>
+          </table>
+        </div>
+      ) : (
+        <>
+          <p className="dash-trend-hint">{c.trendHint}</p>
+          <div className="dash-trend-grid">{series.map((item) => <MiniBars key={item.key} item={item} c={c} format={(value) => format(item, value)} dayLabel={dayLabel} />)}</div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function MiniBars({ item, c, format, dayLabel }: { item: TrendSeries; c: (typeof copy)[Lang]; format: (value: number) => string; dayLabel: (day: string) => string }) {
+  const [active, setActive] = useState(item.days.length - 1);
+  const bars = useRef<(HTMLButtonElement | null)[]>([]);
+  const top = Math.max(...item.days.map((day) => day.total), 0) || 1;
+  const total = item.days.reduce((sum, day) => sum + day.total, 0);
+  const index = Math.min(active, item.days.length - 1);
+  const current = item.days[index];
+  const move = (next: number) => {
+    const target = Math.max(0, Math.min(item.days.length - 1, next));
+    setActive(target);
+    bars.current[target]?.focus();
+  };
+  return (
+    <figure className="dash-mini" data-metric={item.key}>
+      <figcaption>
+        <b>{c.series[item.key]}</b>
+        <span>{c.total30} {format(total)}</span>
+      </figcaption>
+      <p className="dash-mini-readout" aria-hidden="true">{current ? `${index === item.days.length - 1 ? c.todayIs : dayLabel(current.day)} · ${format(current.total)}` : "-"}</p>
+      <div className="dash-mini-bars" role="group" aria-label={c.series[item.key]}>
+        {item.days.map((day, at) => (
+          <button
+            key={day.day}
+            type="button"
+            ref={(node) => { bars.current[at] = node; }}
+            className={at === index ? "active" : ""}
+            tabIndex={at === index ? 0 : -1}
+            aria-label={`${dayLabel(day.day)} ${format(day.total)}`}
+            onPointerEnter={() => setActive(at)}
+            onFocus={() => setActive(at)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowRight") { event.preventDefault(); move(at + 1); }
+              if (event.key === "ArrowLeft") { event.preventDefault(); move(at - 1); }
+              if (event.key === "Home") { event.preventDefault(); move(0); }
+              if (event.key === "End") { event.preventDefault(); move(item.days.length - 1); }
+            }}
+          >
+            <span style={{ height: `${day.total ? Math.max((day.total / top) * 100, 3) : 0}%` }} />
+          </button>
+        ))}
+      </div>
+    </figure>
   );
 }
 

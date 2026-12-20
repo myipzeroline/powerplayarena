@@ -13,9 +13,11 @@ import { courtName, t } from "@/lib/i18n";
 // prices, a week strip and an hourly grid with the price on each button; a court sharing its floor with
 // another sport shows "ไม่ว่าง · วอลเลย์บอล" when that sport booked it (Cross-Sport Conflict Check).
 
-type LiveStatus = { status: "free" | "booked" | "in_use" | "closed"; until?: string; sportId?: number | null };
-type CourtInfo = { id: number; name: string; zone: string | null; kind: string | null; capacity: number; dayRate: number; nightRate: number; sharedWith: number[]; live?: LiveStatus };
-type SlotInfo = { courtId: number; time: string; status: "available" | "full" | "past" | "closed"; available: boolean; rate: number; period: "day" | "night"; sharedWith?: number };
+type LiveStatus = { status: "free" | "booked" | "in_use" | "closed"; until?: string; sportId?: number | null; note?: string };
+// closed / closedNote: a court under maintenance stays on the page with the reason (ระบบจอง 2.2); the
+// regular rates are shown struck through while a promotion runs (2.6).
+type CourtInfo = { id: number; name: string; zone: string | null; kind: string | null; capacity: number; dayRate: number; nightRate: number; regularDayRate?: number; regularNightRate?: number; promoUntil?: string | null; sharedWith: number[]; live?: LiveStatus; closed?: boolean; closedNote?: string };
+type SlotInfo = { courtId: number; time: string; status: "available" | "full" | "past" | "closed"; available: boolean; rate: number; regularRate?: number; period: "day" | "night"; sharedWith?: number; closedReason?: string };
 export type Availability = { date: string; hours: { open: number; close: number; nightFrom: number }; rates: { dayRate: number; nightRate: number }; courts: CourtInfo[]; slots: SlotInfo[] };
 
 export type CourtBookingRequest = { courtId: number | null; zone?: string; courtKind?: string; date: string; time: string; durationHours: number; amount: number; label: string };
@@ -193,6 +195,11 @@ function CourtBookingPanel({ zone, sport, date, today, onDate, selected, todayCo
   const duration = Math.max(1, Math.min(hours, maxHours || 1));
   const amount = start && assigned ? times.slice(times.indexOf(start), times.indexOf(start) + duration).reduce((sum, time) => sum + Number(slotOf(assigned.id, time)?.rate || 0), 0) : 0;
 
+  // Promotion rates of the day (the regular ones struck through) and courts closed for maintenance.
+  const promo = option?.courts.find((court) => court.regularDayRate !== undefined);
+  const regularDay = rangeText(option?.courts.map((court) => court.regularDayRate ?? court.dayRate) || []);
+  const regularNight = rangeText(option?.courts.map((court) => court.regularNightRate ?? court.nightRate) || []);
+  const closedCourts = option?.courts.filter((court) => court.closed) || [];
   const shared = [...new Set(option?.courts.flatMap((court) => court.sharedWith) || [])];
   const sharedNames = shared.map(sportName).join(", ");
   const optionTitle = [zone && zone !== "Main" ? t(zone) : "", option?.kind || ""].filter(Boolean).join(" · ");
@@ -210,7 +217,7 @@ function CourtBookingPanel({ zone, sport, date, today, onDate, selected, todayCo
       const inRange = start && assigned && times.indexOf(time) > times.indexOf(start) && times.indexOf(time) < times.indexOf(start) + duration;
       return {
         key: time, time, tone: night ? "night" : "day", state: isStart || inRange ? "selected" : "available",
-        sub: `${icon} ${money(free.rate)} ฿`,
+        sub: `${icon} ${money(free.rate)} ฿${free.regularRate && free.regularRate > free.rate ? ` · ${t("โปร")}` : ""}`,
         label: t("{{value0}} ว่าง {{value1}} บาท", { value0: time, value1: money(free.rate) }),
         onPick: () => { setStart(time === start ? null : time); setHours(1); },
       };
@@ -218,7 +225,9 @@ function CourtBookingPanel({ zone, sport, date, today, onDate, selected, todayCo
     const sharedTaken = cells.find((slot) => slot.sharedWith);
     const past = cells.length > 0 && cells.every((slot) => slot.status === "past");
     const closed = cells.length > 0 && cells.every((slot) => slot.status === "closed");
-    const text = past ? t("ผ่านแล้ว") : closed ? t("ปิด") : sharedTaken ? t("ไม่ว่าง · {{value0}}", { value0: sportName(Number(sharedTaken.sharedWith)) }) : t("ไม่ว่าง");
+    // Closed with a reason staff wrote (maintenance, an event, a Buffet Rank session).
+    const reason = closed ? cells.find((slot) => slot.closedReason)?.closedReason : undefined;
+    const text = past ? t("ผ่านแล้ว") : closed ? (reason ? t("ปิด · {{value0}}", { value0: reason }) : t("ปิด")) : sharedTaken ? t("ไม่ว่าง · {{value0}}", { value0: sportName(Number(sharedTaken.sharedWith)) }) : t("ไม่ว่าง");
     return { key: time, time, state: past ? "past" : "unavailable", sub: text, label: `${time} ${text}` };
   });
 
@@ -232,9 +241,11 @@ function CourtBookingPanel({ zone, sport, date, today, onDate, selected, todayCo
       ) : null}
       <section className="price-card">
         <h3><span aria-hidden="true">{sport.icon}</span> {optionTitle ? t("ค่าเช่าสนาม · {{value0}}", { value0: optionTitle }) : t("ค่าเช่าสนาม")}{sharedNames ? ` · ${t("ใช้ร่วมกับ{{value0}}", { value0: sharedNames })}` : ""}</h3>
-        <div className="price-row day"><span className="price-tag">☀ {t("กลางวัน")}</span><small>{hourText(open)} – {hourText(Math.min(nightFrom, close))}</small><b>{rangeText(option?.courts.map((court) => court.dayRate) || [])}<em> {t("฿/ชม.")}</em></b></div>
-        {nightFrom < close ? <div className="price-row night"><span className="price-tag">🌙 {t("กลางคืน")}</span><small>{hourText(nightFrom)} – {hourText(close)}</small><b>{rangeText(option?.courts.map((court) => court.nightRate) || [])}<em> {t("฿/ชม.")}</em></b></div> : null}
+        <div className="price-row day"><span className="price-tag">☀ {t("กลางวัน")}</span><small>{hourText(open)} – {hourText(Math.min(nightFrom, close))}</small><b>{promo && regularDay !== "-" && regularDay !== rangeText(option?.courts.map((court) => court.dayRate) || []) ? <s className="price-regular">{regularDay}</s> : null}{rangeText(option?.courts.map((court) => court.dayRate) || [])}<em> {t("฿/ชม.")}</em></b></div>
+        {nightFrom < close ? <div className="price-row night"><span className="price-tag">🌙 {t("กลางคืน")}</span><small>{hourText(nightFrom)} – {hourText(close)}</small><b>{promo && regularNight !== "-" && regularNight !== rangeText(option?.courts.map((court) => court.nightRate) || []) ? <s className="price-regular">{regularNight}</s> : null}{rangeText(option?.courts.map((court) => court.nightRate) || [])}<em> {t("฿/ชม.")}</em></b></div> : null}
+        {promo ? <p className="price-promo">🏷️ {promo.promoUntil ? t("ราคาโปรโมชัน ถึง {{value0}}", { value0: dateLabel(promo.promoUntil) }) : t("ราคาโปรโมชัน")}</p> : null}
       </section>
+      {closedCourts.length && closedCourts.length === (option?.courts.length || 0) ? <p className="court-closed-note" role="status">🛠️ {t("ปิดชั่วคราว: {{value0}}", { value0: closedCourts.map((court) => court.closedNote || t("ปิดปรับปรุงสนาม")).join(" · ") })}</p> : null}
       {sharedNames ? <p className="shared-note">{t("ใช้พื้นที่เดียวกับ{{value0}} · ช่วงที่{{value0}}จองแล้วจะขึ้น ไม่ว่าง · {{value0}} ให้เห็นทันที", { value0: sharedNames })}</p> : null}
 
       {pickable ? (
@@ -244,15 +255,16 @@ function CourtBookingPanel({ zone, sport, date, today, onDate, selected, todayCo
           </button>
           {option.courts.map((court) => {
             const live = todayCourts.find((item) => item.id === court.id)?.live;
-            const status = live?.status || "free";
-            const statusText = status === "booked" ? t("จองแล้ว ถึง {{value0}}", { value0: live?.until || "" }) : status === "in_use" ? t("กำลังใช้งาน ถึง {{value0}}", { value0: live?.until || "" }) : status === "closed" ? t("ปิดชั่วคราว ถึง {{value0}}", { value0: live?.until || "" }) : t("ว่างตอนนี้");
+            // ระบบจอง 2.2: a court under maintenance stays visible with the reason, but cannot be chosen.
+            const status = court.closed ? "closed" : live?.status || "free";
+            const statusText = court.closed ? t("ปิดซ่อม · {{value0}}", { value0: court.closedNote || t("ปิดปรับปรุงสนาม") }) : status === "booked" ? t("จองแล้ว ถึง {{value0}}", { value0: live?.until || "" }) : status === "in_use" ? t("กำลังใช้งาน ถึง {{value0}}", { value0: live?.until || "" }) : status === "closed" ? (live?.note ? t("ปิดซ่อม · {{value0}}", { value0: live.note }) : t("ปิดชั่วคราว ถึง {{value0}}", { value0: live?.until || "" })) : t("ว่างตอนนี้");
             return (
-              <button type="button" key={court.id} className={`court-light ${status}${courtChoice === court.id ? " on" : ""}`} aria-pressed={courtChoice === court.id} onClick={() => { setCourtChoice(court.id); reset(); }}>
+              <button type="button" key={court.id} className={`court-light ${status}${courtChoice === court.id ? " on" : ""}${court.closed ? " disabled" : ""}`} aria-pressed={courtChoice === court.id} disabled={Boolean(court.closed)} onClick={() => { setCourtChoice(court.id); reset(); }}>
                 <i className={`dot ${status}`} aria-hidden="true" /><b>{courtName(court.name)}</b><small>{rangeText([court.dayRate, court.nightRate])} {t("฿/ชม.")} · {statusText}</small>
               </button>
             );
           })}
-          <p className="court-legend"><span><i className="dot free" aria-hidden="true" />{t("ว่าง")}</span><span><i className="dot booked" aria-hidden="true" />{t("จองแล้ว")}</span><span><i className="dot in_use" aria-hidden="true" />{t("กำลังใช้งาน")}</span></p>
+          <p className="court-legend"><span><i className="dot free" aria-hidden="true" />{t("ว่าง")}</span><span><i className="dot booked" aria-hidden="true" />{t("จองแล้ว")}</span><span><i className="dot in_use" aria-hidden="true" />{t("กำลังใช้งาน")}</span><span><i className="dot closed" aria-hidden="true" />{t("ปิดซ่อม")}</span></p>
         </section>
       ) : null}
 

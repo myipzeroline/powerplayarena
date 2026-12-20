@@ -5,10 +5,14 @@ import { extractQrToken, hashQrToken } from "@/lib/qr";
 import { pool } from "@/lib/db";
 import { MEMBERSHIP_NOT_PAUSED } from "@/lib/renewals";
 import { parseJsonBody, secureResponse, validationErrorResponse } from "@/lib/security";
+import { maxEntrants, shareLimitOf } from "@/lib/pricing";
 
 const schema = z.object({
   token: z.string().min(32).max(500),
   consume: z.boolean().optional(),
+  // A shared coupon pack (คูปอง 6.1, brochure "แชร์ได้ 2 คน"): the people coming in together on this scan;
+  // each uses one voucher. Never more than the pack's share limit or the vouchers left.
+  people: z.number().int().min(1).max(20).optional(),
 });
 
 type QrRow = {
@@ -27,7 +31,7 @@ type QrRow = {
 // What the QR grants, shown to staff before they confirm (read without locks, preview only).
 const details: Record<string, string> = {
   booking: "SELECT title, DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') startsAt, DATE_FORMAT(ends_at, '%H:%i') endsAt, starts_at < CURDATE() + INTERVAL 1 DAY checkInToday FROM bookings WHERE booking_no = ? AND user_id = ? LIMIT 1",
-  coupon: "SELECT c.name title, uc.remaining_uses remainingUses, DATE_FORMAT(uc.expires_at, '%Y-%m-%d') expiresAt FROM user_coupons uc JOIN coupons c ON c.id = uc.coupon_id WHERE uc.id = ? AND uc.user_id = ? LIMIT 1",
+  coupon: "SELECT c.name title, uc.remaining_uses remainingUses, DATE_FORMAT(uc.expires_at, '%Y-%m-%d') expiresAt, CAST(c.metadata AS CHAR) couponMeta FROM user_coupons uc JOIN coupons c ON c.id = uc.coupon_id WHERE uc.id = ? AND uc.user_id = ? LIMIT 1",
   entitlement: "SELECT title, remaining_uses remainingUses, DATE_FORMAT(ends_at, '%Y-%m-%d') expiresAt, entitlement_type entitlementType, CAST(JSON_VALUE(metadata, '$.coins') AS UNSIGNED) coins FROM user_entitlements WHERE id = ? AND user_id = ? LIMIT 1",
   member: `SELECT plan_name title, DATE_FORMAT(ends_at, '%Y-%m-%d') expiresAt FROM memberships WHERE id = ? AND user_id = ? AND ${MEMBERSHIP_NOT_PAUSED} LIMIT 1`,
   payment: "SELECT payment_no title, amount, status FROM payments WHERE payment_no = ? AND user_id = ? LIMIT 1",
@@ -103,6 +107,7 @@ export async function POST(req: NextRequest) {
     }
 
     let consumed = false;
+    let entrants = 1;
     const permission = qr.purpose === "coupon" ? "coupons.manage" : qr.purpose === "payment" ? "payments.manage" : "bookings.manage";
     if (!hasAdminPermission(admin, permission)) {
       await conn.rollback();
@@ -142,9 +147,19 @@ export async function POST(req: NextRequest) {
         }
       }
       if (qr.purpose === "coupon" && qr.refId) {
+        // How many people this scan admits: 1, or more for a pack shared by several people.
+        const [packs] = await conn.execute("SELECT uc.remaining_uses remainingUses, CAST(c.metadata AS CHAR) metadata FROM user_coupons uc JOIN coupons c ON c.id = uc.coupon_id WHERE uc.id = ? AND uc.user_id = ? LIMIT 1", [Number(qr.refId), qr.userId]);
+        const pack = (packs as { remainingUses: number; metadata: string | null }[])[0];
+        // The check above already found a use left, so at least the owner comes in.
+        const allowed = Math.max(1, pack ? maxEntrants(shareLimitOf(pack.metadata), Number(pack.remainingUses)) : 1);
+        if ((input.people || 1) > allowed) {
+          await conn.rollback();
+          return secureResponse(NextResponse.json({ message: `คูปองนี้เข้าได้ครั้งละไม่เกิน ${allowed} คน` }, { status: 409 }));
+        }
+        entrants = input.people || 1;
         const [result] = await conn.execute(
-          "UPDATE user_coupons SET status = IF(remaining_uses <= 1, 'used', status), remaining_uses = remaining_uses - 1 WHERE id = ? AND user_id = ? AND status = 'active' AND remaining_uses > 0 AND expires_at > NOW()",
-          [Number(qr.refId), qr.userId],
+          "UPDATE user_coupons SET status = IF(remaining_uses <= ?, 'used', status), remaining_uses = remaining_uses - ? WHERE id = ? AND user_id = ? AND status = 'active' AND remaining_uses >= ? AND expires_at > NOW()",
+          [entrants, entrants, Number(qr.refId), qr.userId, entrants],
         );
         affectedRows = (result as { affectedRows: number }).affectedRows;
       }
@@ -165,15 +180,17 @@ export async function POST(req: NextRequest) {
         await conn.rollback();
         return secureResponse(NextResponse.json({ message: "สิทธิ์นี้ใช้ไม่ได้แล้ว" }, { status: 409 }));
       }
-      await conn.execute("INSERT INTO admin_audit_logs (staff_id, action, target_type, target_id, metadata) VALUES (?, 'qr.consume', 'qr_token', ?, JSON_OBJECT('purpose', ?, 'refId', ?))", [
+      await conn.execute("INSERT INTO admin_audit_logs (staff_id, action, target_type, target_id, metadata) VALUES (?, 'qr.consume', 'qr_token', ?, JSON_OBJECT('purpose', ?, 'refId', ?, 'people', ?))", [
         admin.id,
         qr.id,
         qr.purpose,
         qr.refId,
+        entrants,
       ]);
-      // The member's visit history (bootstrap "visits"), titled with the right that was used.
+      // The member's visit history (bootstrap "visits"), titled with the right that was used (and how many
+      // people came in on a shared coupon).
       await conn.execute(
-        `INSERT INTO member_visits (user_id, purpose, ref_id, title, staff_id, qr_token_id) VALUES (?, ?, ?, (${visitTitle[qr.purpose]}), ?, ?)`,
+        `INSERT INTO member_visits (user_id, purpose, ref_id, title, staff_id, qr_token_id) VALUES (?, ?, ?, ${entrants > 1 ? `CONCAT((${visitTitle[qr.purpose]}), ' · ${entrants} คน')` : `(${visitTitle[qr.purpose]})`}, ?, ?)`,
         [qr.userId, qr.purpose, qr.refId, qr.refId, qr.userId, admin.id, qr.id],
       );
       consumed = true;
@@ -184,8 +201,10 @@ export async function POST(req: NextRequest) {
       const [found] = await conn.execute(details[qr.purpose], [qr.refId, qr.userId]);
       const row = (found as Record<string, unknown>[])[0];
       if (row) {
-        const { checkInToday, ...rest } = row;
+        const { checkInToday, couponMeta, ...rest } = row;
         detail = qr.purpose === "booking" && checkInToday !== undefined ? { ...rest, checkInOpen: Boolean(Number(checkInToday)) } : rest;
+        // A shared pack: the scanner offers "เข้า 1–N คน".
+        if (qr.purpose === "coupon") detail = { ...detail, maxPeople: Math.max(1, maxEntrants(shareLimitOf(couponMeta), Number(rest.remainingUses || 0))), shareLimit: shareLimitOf(couponMeta) };
       }
     }
     await conn.commit();

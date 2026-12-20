@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { assertAdminRequest, getAdminIdentity, adminSessionCookieName } from "@/lib/admin-auth";
+import { assertAdminRequest, getAdminIdentity, adminSessionCookieName, isApprover } from "@/lib/admin-auth";
 import { pool, query } from "@/lib/db";
 import { cancelClassSession, runClassSweep } from "@/lib/class-jobs";
 import { classRange, parseProgram, programProblem } from "@/lib/class-programs";
@@ -35,18 +35,21 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   const asked = request.nextUrl.searchParams.get("date") || "";
   const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : bangkokToday();
-  const [programs, bookings] = await Promise.all([
+  const [programs, bookings, couponPacks] = await Promise.all([
     query<ProgramRow>(`${programSelect} ORDER BY active DESC, sort_order, id LIMIT 300`),
     query(
       "SELECT b.id, b.booking_no bookingNo, b.class_key classKey, DATE_FORMAT(b.starts_at, '%H:%i') time, b.status, b.amount, b.user_coupon_id userCouponId, b.resource_code resource, t.name trainerName, u.display_name displayName, u.member_code memberCode, u.phone, CAST(b.metadata AS CHAR) metadata, b.checked_in_at checkedInAt, b.cancel_reason cancelReason, (b.status IN ('paid','checked_in') OR (b.status IN ('hold','pending_payment') AND (b.expires_at IS NULL OR b.expires_at > NOW()))) taken FROM bookings b JOIN users u ON u.id = b.user_id LEFT JOIN trainers t ON t.id = b.trainer_id WHERE b.class_key IS NOT NULL AND b.class_key NOT LIKE 'rank:%' AND b.starts_at >= ? AND b.starts_at < DATE_ADD(?, INTERVAL 1 DAY) ORDER BY b.starts_at, b.id LIMIT 1500",
       [`${date} 00:00:00`, `${date} 00:00:00`],
     ),
+    // Class coupon packs on sale (คลาส 3.2 shows a paid class with its price: "คูปองเริ่ม … ฿").
+    query<{ category: string; price: number; totalUses: number }>("SELECT category, price, total_uses totalUses FROM coupons WHERE active = TRUE AND price > 0 AND JSON_VALUE(metadata, '$.program') IS NOT NULL"),
   ]);
   after(runClassSweep);
   return NextResponse.json({
     date,
     programs: programs.map((row) => ({ ...row, active: Boolean(Number(row.active)), program: parseProgram(row), problem: programProblem(row) })),
     bookings,
+    couponPacks,
   });
 }
 
@@ -65,8 +68,12 @@ export async function PUT(request: NextRequest) {
   } catch (error) {
     return validationErrorResponse(error);
   }
-  const [current] = await query<{ slug: string }>("SELECT slug FROM app_content_items WHERE id = ? AND content_type = 'class_program' LIMIT 1", [body.id]);
+  const [current] = await query<{ slug: string; price: number | string }>("SELECT slug, price FROM app_content_items WHERE id = ? AND content_type = 'class_program' LIMIT 1", [body.id]);
   if (!current) return NextResponse.json({ message: "ไม่พบคลาสนี้" }, { status: 404 });
+  // คูปอง 6.2: an agreed price is changed by a manager (the rest of the class stays editable).
+  if (Number(current.price) !== Number(body.price) && !isApprover(await getAdminIdentity(request.cookies.get(adminSessionCookieName())?.value || ""))) {
+    return NextResponse.json({ message: "การแก้ราคาคลาสต้องให้ผู้จัดการทำ: แก้ส่วนอื่นได้ตามปกติ" }, { status: 403 });
+  }
   const problem = programProblem({ id: body.id, slug: current.slug, title: body.title, price: body.price, metadata: body.metadata });
   if (problem) return NextResponse.json({ message: problem }, { status: 400 });
   const service = String(body.metadata.service || "");

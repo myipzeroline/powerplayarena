@@ -36,6 +36,8 @@ export type Coupon = {
   purchasedAt?: string;
   sortOrder?: number | null;
   metadata?: string | Record<string, unknown> | null;
+  // The regular price while a promotion price runs (price is then the promotion price).
+  regularPrice?: number | null;
 };
 export type Trainer = {
   id: number;
@@ -89,6 +91,9 @@ export type ContentItem = {
   actionLabel?: string | null;
   targetScreen?: string | null;
   price: number;
+  // The regular price while a promotion price runs (price is then the promotion price).
+  regularPrice?: number | null;
+  promoUntil?: string | null;
   metadata?: string | Record<string, unknown> | null;
   sortOrder?: number | null;
 };
@@ -123,6 +128,8 @@ export type Bootstrap = {
   skillTiers?: { name: string; min: number }[];
   // Promotion: the weekly discount this member claimed (lib/promotions.ts), shown on prices.
   weeklyDiscount?: { slug: string; title: string; percent: number; scope: string[]; until: string } | null;
+  // The staff discount (โปรโมชัน 7.1) this member has, with the uses left this year.
+  staffDiscount?: { title: string; category: string; percent: number; scope: string[]; usesLeft: number; usesPerYear: number } | null;
   // The member guide version finished or skipped (components/member-guide.tsx GUIDE_VERSION).
   guideVersion?: string | null;
 };

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { money, Top, LoadingNote } from "@/components/member-ui";
 import { localeTag, t } from "@/lib/i18n";
 
-type PromptPayQr = { paymentNo: string; amount: number; itemName?: string | null; qr: string | null; qrExpired?: boolean; qrExpiresIn?: number | null; payee: { name: string; account: string }; slipUploadedAt?: string | null; holdSeconds?: number | null; original?: number | null };
+type PromptPayQr = { paymentNo: string; amount: number; itemName?: string | null; qr: string | null; qrExpired?: boolean; qrExpiresIn?: number | null; payee: { name: string; account: string }; slipUploadedAt?: string | null; holdSeconds?: number | null; original?: number | null; pricing?: string | null };
 type LoadState =
   | { status: "loading" }
   | { status: "ready"; data: PromptPayQr; expiresAt: number | null }
@@ -132,7 +132,7 @@ export function PromptPayScreen({ paymentNo, onBack, onDone }: { paymentNo: stri
           <div className="pay-scan">
             <span className="pay-scan-label">{t("ยอดชำระ")}</span>
             <strong className="pay-scan-amount">{money(ready.amount)} ฿</strong>
-            {ready.original ? <small className="pay-scan-discount">{t("ลดแล้วจาก {{value0}} ฿ (ดีลประจำสัปดาห์)", { value0: money(ready.original) })}</small> : null}
+            {ready.original ? <small className="pay-scan-discount">{ready.pricing === "promotion" ? t("ลดแล้วจาก {{value0}} ฿ (ราคาโปรโมชัน)", { value0: money(ready.original) }) : ready.pricing === "staff" ? t("ลดแล้วจาก {{value0}} ฿ (ส่วนลดพนักงาน)", { value0: money(ready.original) }) : t("ลดแล้วจาก {{value0}} ฿ (ดีลประจำสัปดาห์)", { value0: money(ready.original) })}</small> : null}
             {ready.itemName ? <small className="pay-scan-item">{t(ready.itemName)}</small> : null}
             {ready.qr && !qrGone ? (
               <div className="pay-scan-qr"><Image unoptimized width={240} height={240} className="pay-qr-image" alt={t("QR พร้อมเพย์สำหรับชำระเงิน")} src={ready.qr} /></div>

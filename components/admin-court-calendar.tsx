@@ -15,7 +15,12 @@ import { linkedCourtIds } from "@/lib/court-space";
 
 type Lang = "th" | "en";
 type Method = "cash" | "card" | "promptpay";
-type CalendarCourt = { id: number; name: string; sportId: number; sportName: string; status: string; capacity?: number | string | null; hourlyRate?: number | string | null; courtNightRate?: number | string | null; baseRate?: number | string | null; nightRate?: number | string | null; nightFrom?: number | string | null; sharedSpace?: string | null };
+type CalendarCourt = {
+  id: number; name: string; sportId: number; sportName: string; status: string; isPublic?: number | boolean | null; statusNote?: string | null; capacity?: number | string | null;
+  hourlyRate?: number | string | null; courtNightRate?: number | string | null; baseRate?: number | string | null; nightRate?: number | string | null; nightFrom?: number | string | null; sharedSpace?: string | null;
+  courtPromoRate?: number | string | null; courtPromoNightRate?: number | string | null; courtPromoFrom?: string | null; courtPromoUntil?: string | null;
+  promoRate?: number | string | null; promoNightRate?: number | string | null; promoFrom?: string | null; promoUntil?: string | null;
+};
 type CalendarBooking = { bookingNo: string; courtId: number; startsAt: string; endsAt: string; status: string; name: string; phone: string | null; guest: boolean; amount: number | string; title: string; seriesKey: string | null; paymentNo: string | null };
 type CalendarBlock = { id: number; courtId: number; startsAt: string; endsAt: string; reason: string };
 type CalendarDay = { date: string; courts: CalendarCourt[]; bookings: CalendarBooking[]; blocks: CalendarBlock[] };
@@ -47,7 +52,7 @@ const th = {
   loading: "กำลังโหลดตารางสนาม…", loadFailed: "โหลดตารางสนามไม่สำเร็จ", retry: "ลองใหม่",
   noCourts: "ยังไม่มีสนามที่เปิดใช้ เพิ่มสนามได้ที่ “จัดการสนาม” ด้านล่าง",
   free: (time: string, court: string) => `ว่าง ${time} ${court}, จอง`,
-  closedCourt: "ปิดปรับปรุง", past: "ผ่านเวลาแล้ว",
+  closedCourt: "ปิดปรับปรุง", past: "ผ่านเวลาแล้ว", counterOnly: "ไม่เปิด public · จองที่เคาน์เตอร์",
   statuses: { paid: "ชำระแล้ว", checked_in: "เช็คอินแล้ว", pending_payment: "รอชำระ", hold: "รอชำระ" } as Record<string, string>,
   blocked: "บล็อก", shared: "ใช้พื้นที่ร่วม", guest: "ลูกค้าทั่วไป", member: "สมาชิก", legend: "สัญลักษณ์",
   summary: (bookings: number, waiting: number, blocks: number) => `การจอง ${bookings} · รอชำระ ${waiting} · บล็อก ${blocks}`,
@@ -78,6 +83,7 @@ const th = {
   saveBlock: "บันทึกการบล็อก", blockSaved: "บล็อกสนามแล้ว", blockConflicts: "การจองที่ทับช่วงนี้ (ย้ายหรือยกเลิกก่อน)",
   blockDetail: "การบล็อกสนาม", liftBlock: "ยกเลิกการบล็อก", blockLifted: "ยกเลิกการบล็อกแล้ว",
   confirmCheckIn: "เช็คอินการจองนี้?", confirmCheckInHint: "บันทึกว่าลูกค้ามาใช้สนามแล้ว ทำย้อนกลับไม่ได้",
+  confirmBooking: "ยืนยันการจองสนาม?", confirmBlock: "บล็อกสนามช่วงนี้?", confirmBlockHint: "สมาชิกจะจองสนามนี้ในช่วงเวลานี้ไม่ได้ จนกว่าจะยกเลิกการบล็อก",
   confirmLift: "ยกเลิกการบล็อกนี้?", confirmLiftHint: "ช่วงเวลานี้จะเปิดให้จองได้ทันที ทั้งในแอปและที่เคาน์เตอร์",
 };
 type Copy = typeof th;
@@ -89,7 +95,7 @@ const en: Copy = {
   loading: "Loading the court schedule…", loadFailed: "Could not load the court schedule", retry: "Try again",
   noCourts: "No open courts yet. Add one under “Courts” below.",
   free: (time, court) => `Free ${time} ${court}, book`,
-  closedCourt: "Maintenance", past: "Past",
+  closedCourt: "Maintenance", past: "Past", counterOnly: "Not public · counter only",
   statuses: { paid: "Paid", checked_in: "Checked in", pending_payment: "Awaiting payment", hold: "Awaiting payment" },
   blocked: "Blocked", shared: "Shared floor", guest: "Walk-in guest", member: "Member", legend: "Legend",
   summary: (bookings, waiting, blocks) => `${bookings} bookings · ${waiting} awaiting payment · ${blocks} blocks`,
@@ -120,6 +126,7 @@ const en: Copy = {
   saveBlock: "Save block", blockSaved: "Court blocked", blockConflicts: "Bookings in this time (move or cancel them first)",
   blockDetail: "Court block", liftBlock: "Remove block", blockLifted: "Block removed",
   confirmCheckIn: "Check in this booking?", confirmCheckInHint: "Records that the customer has arrived. This cannot be undone.",
+  confirmBooking: "Confirm this booking?", confirmBlock: "Block this court for this time?", confirmBlockHint: "Members cannot book this court at this time until the block is removed.",
   confirmLift: "Remove this block?", confirmLiftHint: "This time opens for booking at once, in the app and at the counter.",
 };
 const copy: Record<Lang, Copy> = { th, en };
@@ -151,8 +158,14 @@ const money = (value: number | string, lang: Lang) => Number(value || 0).toLocal
 const dayLabel = (date: string, lang: Lang, long = true) => new Intl.DateTimeFormat(lang === "th" ? "th-TH" : "en-GB", long ? { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" } : { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
 const clock = (stamp: string) => stamp.slice(11, 16);
 const capacityOf = (court?: CalendarCourt) => Math.max(1, Math.min(20, Number(court?.capacity) || 20));
-// Same price as the member app: the court's day or night rate for each hour (lib/court-pricing.ts).
-const priceOf = (court: CalendarCourt | undefined, time: string, hours: number) => (court ? rateForSlot(rateCard({ baseRate: court.baseRate, nightRate: court.nightRate, nightFrom: court.nightFrom }, { hourlyRate: court.hourlyRate, nightRate: court.courtNightRate }), time, hours) : 0);
+// Same price as the member app: the court's day or night rate for each hour, with the promotion rates of
+// that day (lib/court-pricing.ts).
+const cardOf = (court: CalendarCourt, date?: string) => rateCard(
+  { baseRate: court.baseRate, nightRate: court.nightRate, nightFrom: court.nightFrom, promoRate: court.promoRate, promoNightRate: court.promoNightRate, promoFrom: court.promoFrom, promoUntil: court.promoUntil },
+  { hourlyRate: court.hourlyRate, nightRate: court.courtNightRate, promoRate: court.courtPromoRate, promoNightRate: court.courtPromoNightRate, promoFrom: court.courtPromoFrom, promoUntil: court.courtPromoUntil },
+  date,
+);
+const priceOf = (court: CalendarCourt | undefined, time: string, hours: number, date?: string) => (court ? rateForSlot(cardOf(court, date), time, hours) : 0);
 const tone = (status: string) => (status === "paid" ? "paid" : status === "checked_in" ? "in" : "held");
 
 // Where a "YYYY-MM-DD HH:MM:SS" stamp falls on `date`'s timeline, in hours.
@@ -377,12 +390,15 @@ export function AdminCourtCalendar({ lang, onBookingsChange, refreshKey = 0 }: {
 
 function CourtRow({ court, day, lang, now, t, onFree, onBooking, onBlock }: { court: CalendarCourt; day: CalendarDay; lang: Lang; now: number; t: Copy; onFree: (time: string) => void; onBooking: (booking: CalendarBooking) => void; onBlock: (block: CalendarBlock) => void }) {
   const closed = court.status !== "available";
-  const rate = Number(court.hourlyRate || court.baseRate || 0);
+  const card = cardOf(court, day.date);
+  const rate = card.dayRate;
+  const counterOnly = court.isPublic !== undefined && court.isPublic !== null && !Number(court.isPublic);
   return (
     <div className="cal-row">
       <div className="cal-court">
         <b>{court.name}</b>
-        {closed ? <small className="cal-closed">{t.closedCourt}</small> : rate ? <small>{money(rate, lang)} {t.perHour}</small> : null}
+        {closed ? <small className="cal-closed" title={court.statusNote || undefined}>{t.closedCourt}{court.statusNote ? ` · ${court.statusNote}` : ""}</small> : rate ? <small>{card.regularDay ? <s>{money(card.regularDay, lang)}</s> : null}{card.regularDay ? " " : ""}{money(rate, lang)} {t.perHour}</small> : null}
+        {counterOnly ? <small className="cal-private">{t.counterOnly}</small> : null}
       </div>
       {rowCells(court.id, day).map((cell) => {
         if (cell.kind === "free") {
@@ -435,9 +451,10 @@ function BookingDialog({ t, lang, day, courts, courtId, time, now, onClose, onDo
   const [error, setError] = useState("");
   const [skipped, setSkipped] = useState<Skipped[]>([]);
   const attempt = useRef<{ key: string; requestId: string } | null>(null);
+  const { confirm } = useAdminFeedback();
   const court = courts.find((item) => item.id === form.courtId);
   const startHour = Number(form.time.slice(0, 2));
-  const each = priceOf(court, form.time, form.durationHours);
+  const each = priceOf(court, form.time, form.durationHours, form.date);
   const needle = search.trim();
   const shownHits = hits?.query === needle ? hits : null;
   const startOptions = HOURS.filter((hour) => !started(form.date, hour, now) || hh(hour) === form.time);
@@ -475,6 +492,9 @@ function BookingDialog({ t, lang, day, courts, courtId, time, now, onClose, onDo
       customer: form.kind === "member" && member ? { kind: "member", userId: member.id } : { kind: "guest", name: form.guestName.trim(), phone: form.guestPhone.trim() },
       repeatWeeks: form.repeatWeeks, payNow: form.payNow ? { method: form.method } : null, ...(note ? { note } : {}),
     };
+    const customerName = form.kind === "member" && member ? member.displayName : form.guestName.trim();
+    const label = form.payNow ? t.saveAndPay(money(each * form.repeatWeeks, lang)) : t.save;
+    if (!(await confirm({ title: t.confirmBooking, details: [[t.customer, customerName], [t.court, court?.name ?? "-"], [t.time, `${dayLabel(form.date, lang, false)} ${form.time}–${hh(startHour + form.durationHours)}`], [t.repeat, form.repeatWeeks > 1 ? t.weeks(form.repeatWeeks) : t.once], [t.payment, form.payNow ? `${t.payNow} · ${t.methods[form.method]} · ${money(each * form.repeatWeeks, lang)} ฿` : t.payLater]], confirmLabel: label }))) return;
     const attemptKey = JSON.stringify(body);
     if (attempt.current?.key !== attemptKey) attempt.current = { key: attemptKey, requestId: crypto.randomUUID() };
     setBusy(true);
@@ -667,9 +687,12 @@ function BlockDialog({ t, lang, date, courts, courtId, onClose, onDone }: { t: C
   const [conflicts, setConflicts] = useState<{ bookingNo: string; startsAt: string; name: string }[]>([]);
   const fromHour = Number(form.from.slice(0, 2));
   const setFrom = (from: string) => setForm((current) => ({ ...current, from, to: Number(current.to.slice(0, 2)) > Number(from.slice(0, 2)) ? current.to : hh(Number(from.slice(0, 2)) + 1) }));
+  const { confirm } = useAdminFeedback();
   const submit = async () => {
     setError("");
     setConflicts([]);
+    const blocked = courts.find((item) => item.id === form.courtId);
+    if (!(await confirm({ title: t.confirmBlock, message: t.confirmBlockHint, details: [[t.court, blocked?.name ?? "-"], [t.time, `${dayLabel(form.date, lang, false)} ${form.from}–${form.to}`], [t.reason, form.reason.trim()]], confirmLabel: t.saveBlock }))) return;
     setBusy(true);
     try {
       await request("/api/admin/courts/blocks", { method: "POST", body: JSON.stringify({ courtId: form.courtId, date: form.date, from: form.from, to: form.to, reason: form.reason.trim() }) });

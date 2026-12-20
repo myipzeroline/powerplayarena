@@ -775,3 +775,104 @@ wallet. Where no cron job runs, opening the group ranking settles the last three
    needs the owner to confirm the basis (+50% of the hourly court price per extra player, or of a player's share).
 3. Review the Pickleball rooms and switch on พอตัว if it runs.
 4. Tell the counter that group Coins are now handed over by scanning the member's "🎁 รับ Coin" QR.
+
+## Release 2026-12-19: ระบบหลังบ้าน (back office) and the GYMNOS brochure prices
+
+Implements "ระบบหลังบ้าน" (10 pages: icon switches, ภาพรวม 1.1–1.6, ระบบจอง 2.1–2.6, คลาส 3.1–3.2, จัดการสมาชิก 4.1,
+เทรนเนอร์ 5.1–5.2, คูปอง 6.1–6.2, โปรโมชัน 7.1, รายงาน 8, เพิ่มเติม 9), the two agreement drafts and the GYMNOS
+price brochure. What each item became and the decisions are in
+`docs/superpowers/plans/2026-12-19-ppa-back-office.md`.
+
+**1. Database migration (required before the new build)**
+
+Back up (`npm run db:backup`), run `npm run db:init` on staging (check `SHOW WARNINGS`), then production, then
+deploy the build. The new build reads the new columns (prices, courts, staff): deploying it first breaks the
+catalog, bookings and the back office. It adds:
+
+- Promotion prices: `promo_price`, `promo_from`, `promo_until` on `app_content_items` and `coupons`;
+  `promo_rate`, `promo_night_rate`, `promo_from`, `promo_until` on `sports` and `courts`.
+- `courts.is_public`, `courts.status_note`; `trainers.employment` (active / suspended / left),
+  `employment_note`, `employment_changed_at`, `work_type`, `commission_rate`; `admin_staff.payment_scope`,
+  `staff_type`, `commission_rate`.
+- Tables `approval_requests` (price approvals), `staff_discount_people` (staff discount list) and
+  `member_contracts` (agreements).
+- Insert-only: site settings `app-icons` and `admin-menu` (nothing switched off), the deal `staff-discount`
+  (3 uses a year; staff 20 %, affiliated 15 %, Academy 15 %, family 10 %, part-time 10 %), day and week passes
+  CrossFit 200 / 1,000 ฿ and all services 400 / 2,000 ฿, coupons FIT-COUPON-100 and SWIM-COUPON-100 (100 visits,
+  15,000 ฿, no expiry, shared by any number).
+- One-time updates (markers `backoffice-2026-12-v1`, `gymnos-brochure-2026-12`; each touches only values an
+  earlier release seeded):
+  - Pilates and Airfit leave court booking (booked as classes); badminton courts still at 4 players become 8.
+  - Hyrox becomes CrossFit in the class, packages, passes, coupons and App Content (names only; slugs, the
+    service key `hyrox` and coupon categories stay, so existing bookings and coupons keep working).
+  - Brochure prices for Fitness, Fitness + Swim / CrossFit and Swim packages with their promotion prices
+    (e.g. Fitness 12 months 19,200 ฿, promotion 16,800 ฿); Swim + CrossFit packages off; two-service coupons
+    30 and 120 visits 6,600 and 21,600 ฿; every coupon pack shared by 2.
+  - Freeze: yearly packages pause once (up to 30 days, 500 ฿, 7 days' notice); 6-month packages no longer pause.
+    A package keeps the pause count stored with it at purchase (since 2026-11-01); on 2026-12-20 no package was
+    active, so the new rule applies to every package from now on.
+  - Trainers switched off before this release become "ออกแล้ว" (kept with their history).
+
+A read-only dry run on 2026-12-20 (production data): Pilates and Airfit have `requires_booking` on, 9 of 10
+badminton courts are at 4 (court 1 is already 8), every plan and coupon price still has its seeded value except
+`SWIM-HYROX-COUPON-120` (12,000 ฿, left as is), no inactive trainers, the HYROX class title is already "Crossfit".
+
+**2. What members see**
+
+- Promotion prices with the regular price struck through (packages, passes, coupons, class packs, courts, Freeze
+  and coupon renewal), and the PromptPay page says which offer lowered it (promotion, weekly deal or staff
+  discount). One offer, the lowest, never stacked; what a page shows is what checkout charges.
+- Staff discount: never used by itself. A member on the list sees "คุณมีส่วนลดพนักงาน 20% · เหลือ 3/3 สิทธิ์"
+  with "ใช้สิทธิ์กับการซื้อครั้งนี้"; switched on, prices show the discount and the next purchase spends one use
+  (then the switch turns off). The counter uses its own checkbox.
+- Membership and personal-trainer packages: the agreement first (details, PDPA photo consent, every key point
+  ticked, full terms one tap away), then the payment. The details are kept for next time.
+- Courts under maintenance or with an event stay on the court list, greyed, with the reason; courts that are not
+  public are not offered. Pilates and Airfit are booked from the Classes page. The sport tabs scroll on narrow
+  phones (basketball 3x3).
+- CrossFit instead of HYROX for the class and the add-on; coupon packs say how many people they cover
+  ("🤝 แชร์ได้ 2 คน"); Freeze page with the yearly-only rules and the 7-day notice; a reminder 14 days before a
+  package ends; icons switched off in the back office disappear.
+- iPhone: Safari › Share › เพิ่มไปยังหน้าจอโฮม gives a PPA icon; it opens the page whose "เปิดใน LINE" opens the
+  member app in LINE.
+
+**3. Back office**
+
+- Colours by area of work (menu groups, page headers, dashboard panels). Dashboard: daily summary of visitors,
+  bookings, sales and new members (30 days, table view), members split into regular price and promotion (lists),
+  packages ending within 14 days, price approvals waiting, and each account's own queue.
+- **ราคาและเวลา:** every price, promotion and its dates, court day/night rates and opening hours in one place.
+  **เปิด/ปิดไอคอน:** member-app icons and back-office menus.
+- **Price approvals (คูปอง 6.2):** staff below manager level (role level < 70) send coupon changes (prices, uses,
+  validity, sharing and the other rights in the coupon's metadata) and changes on ราคาและเวลา (packages, passes,
+  coupon prices, sport and court rates) as requests; a manager approves them on the Coupons or ราคาและเวลา page,
+  from their own account or by typing their own username and password on the requester's screen (a wrong
+  password is in the manager's sign-in history). Requesters cannot approve their own request; a request is
+  refused if the item changed after it was made. Class, Buffet Rank and personal-training prices, trainer
+  commission and price edits through App Content are changed by managers only. Both names are in Audit.
+- **Coupons:** sharing per pack (1, 2 or any number), promotion price; the QR scanner asks how many people come in
+  and uses one voucher per person.
+- **Courts:** public switch, status note, promotion rates. **Classes:** paid (with price) and free classes in two
+  colours, with a filter. **Members:** phone search and column, visit history, agreements (print), counter sale
+  with walk-in customers (shop items, passes), staff discount, agreement before a membership sale, Freeze at the
+  counter. **Trainers:** employment status and history instead of deleting, sort by name / years / price,
+  commission. **Staff:** service areas, staff type, commission, sign-in history.
+- **Promotion › ส่วนลดพนักงาน:** the people and the percent of each kind; uses left this year. Only managers add
+  people or change their uses.
+- **Reports › ยอดขาย:** online vs walk-in, each category (equipment, courts, classes, packages, passes, coupons,
+  personal training), sales by staff and trainer with commission, promotions given away (customers and each kind
+  of staff), points and Coins; CSV. Finance shows the channel, the price paid and the agreement.
+- Confirmation dialogs before adding, editing or removing across the back office.
+- Account menu › แอปบนหน้าจอ และ LINE OA บนคอม: install the back office as an app on iPhone, iPad, Android or a
+  computer (it opens as "PPA หลังบ้าน"), how members add the PPA icon, and LINE Official Account Manager on a
+  computer (chat.line.biz) with staff chat roles.
+
+**4. Before opening**
+
+1. Run the migration above on staging, then production, then deploy.
+2. Confirm the staff-discount percents (Promotion › ส่วนลดพนักงาน) and add the people.
+3. Check `SWIM-HYROX-COUPON-120` (12,000 ฿) and the other Swim + CrossFit coupons on ราคาและเวลา.
+4. Set each staff account's service areas, staff type and commission (Staff), and each freelance trainer's
+   commission (Trainers).
+5. Print a test agreement from a counter sale and check it with the club before members sign.
+6. Icons: `node scripts/render-app-icons.mjs` re-renders `public/app-icons/` if the logo changes.

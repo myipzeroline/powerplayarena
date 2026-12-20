@@ -2945,3 +2945,253 @@
 .coin-claim {
   min-width: 0;
 }
+
+/* ---------- Release 2026-12-19: courts closed with a reason (ระบบจอง 2.2), promotion prices (2.6),
+   every zone tab reachable on a small phone (2.5: basketball "เอาท์ดอร์ 3x3") ---------- */
+.plan-tabs.sport-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.plan-tabs.sport-tabs::-webkit-scrollbar {
+  display: none;
+}
+.plan-tabs.sport-tabs button {
+  flex: 1 0 auto;
+  min-width: max-content;
+  padding-inline: 12px;
+}
+.court-light.disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+.court-light.disabled small {
+  color: #ffb4a8;
+}
+.price-regular {
+  margin-right: 6px;
+  color: var(--muted);
+  font-size: 0.82em;
+  font-weight: 400;
+  text-decoration: line-through;
+}
+.price-promo {
+  margin: 4px 0 8px;
+  color: #ffd2a8;
+  font-size: 12px;
+}
+.court-closed-note {
+  margin: 10px 0 0;
+  border: 1px solid rgb(229 57 53 / 45%);
+  border-radius: 12px;
+  background: rgb(229 57 53 / 12%);
+  color: #ffc9c4;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* The agreement before paying (components/member-contract.tsx, เพิ่มเติม 9): a scrolling sheet with the
+   member's details, the key points to tick and the full terms one tap away. */
+.member-confirm.contract-sheet-member {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 16px;
+}
+
+.contract-form {
+  display: grid;
+  gap: 14px;
+}
+
+.contract-head {
+  display: grid;
+  gap: 4px;
+}
+
+.contract-head small,
+.contract-lead {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.contract-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.contract-head p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.contract-fields,
+.contract-accept {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.contract-fields {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.contract-fields legend,
+.contract-accept legend {
+  padding: 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.contract-fields > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.contract-fields .wide {
+  grid-column: 1 / -1;
+}
+
+.contract-fields input,
+.contract-fields textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+  color: var(--text);
+  padding: 10px;
+  font: inherit;
+  font-size: 16px;
+}
+
+.contract-consent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.contract-consent legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.contract-consent label,
+.contract-accept > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.contract-consent input,
+.contract-accept input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--orange);
+}
+
+.contract-accept {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.contract-terms-toggle {
+  justify-self: start;
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.contract-terms {
+  max-height: 280px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.contract-terms h3 {
+  margin: 10px 0 4px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.contract-terms p {
+  margin: 0 0 6px;
+}
+
+.contract-error {
+  margin: 0;
+  color: #ff8a8a;
+  font-size: 13px;
+}
+
+.contract-actions {
+  position: sticky;
+  bottom: -20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 10px;
+  margin: 0 -16px -20px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  padding: 12px 16px 16px;
+}
+
+.contract-actions button {
+  min-height: 48px;
+}
+
+/* Staff discount (โปรโมชัน 7.1): a use is spent only when the member switches it on for a purchase. */
+.deal-banner.staff-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.deal-banner.staff-switch button {
+  min-height: 40px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.deal-banner.staff-switch.on button {
+  border-color: var(--line);
+  color: var(--muted);
+}
+.deal-banner.staff-switch.on {
+  border-style: solid;
+  border-color: var(--orange);
+}

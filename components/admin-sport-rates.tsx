@@ -16,12 +16,14 @@ const copy = {
     intro: "สมาชิกเห็นราคาแยกกลางวันและกลางคืนบนปุ่มชั่วโมง และจองได้ตั้งแต่เวลาเปิดถึงเวลาปิด สนามที่ตั้งราคาเฉพาะสนามไว้จะใช้ราคาของสนามนั้น",
     sport: "กีฬา", day: "กลางวัน ฿/ชม.", night: "กลางคืน ฿/ชม.", nightFrom: "เริ่มกลางคืน", open: "เปิด", close: "ปิด", save: "บันทึก",
     saved: "บันทึกราคาแล้ว", failed: "บันทึกไม่สำเร็จ", loadFailed: "โหลดราคาไม่สำเร็จ", auto: "x1.5",
+    pending: "ส่งให้ผู้จัดการอนุมัติแล้ว ราคาจะเปลี่ยนเมื่อได้รับอนุมัติ", confirmTitle: "ยืนยันเปลี่ยนราคาและเวลาเปิดจอง?", promoNote: "ราคาโปรโมชันของสนามตั้งได้ที่หน้า ราคาและเวลา",
   },
   en: {
     title: "Day and night prices and booking hours by sport",
     intro: "Members see the day and night price on each hour and can book from opening to closing. A court with its own rates uses them instead.",
     sport: "Sport", day: "Day ฿/hr", night: "Night ฿/hr", nightFrom: "Night from", open: "Opens", close: "Closes", save: "Save",
     saved: "Prices saved", failed: "Could not save", loadFailed: "Could not load prices", auto: "x1.5",
+    pending: "Sent to a manager for approval; the price changes once approved", confirmTitle: "Change these prices and hours?", promoNote: "Court promotion prices are set on the Prices & times page",
   },
 };
 
@@ -29,7 +31,7 @@ const hours = Array.from({ length: 25 }, (_, hour) => hour);
 
 export function AdminSportRates({ lang }: { lang: Lang }) {
   const t = copy[lang];
-  const { notify } = useAdminFeedback();
+  const { notify, confirm } = useAdminFeedback();
   const [rows, setRows] = useState<SportRow[] | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(0);
@@ -43,13 +45,15 @@ export function AdminSportRates({ lang }: { lang: Lang }) {
   }, []);
   const update = (id: number, patch: Partial<SportRow>) => setRows((current) => current?.map((row) => (row.id === id ? { ...row, ...patch } : row)) || current);
   const save = async (row: SportRow) => {
+    if (!(await confirm({ title: t.confirmTitle, details: [[t.sport, `${row.icon} ${row.name}`], [t.day, String(row.baseRate)], [t.night, row.nightRate ? String(row.nightRate) : t.auto], [`${t.open}–${t.close}`, `${String(row.openHour).padStart(2, "0")}:00–${String(row.closeHour).padStart(2, "0")}:00`]], confirmLabel: t.save }))) return;
     setSaving(row.id);
     try {
       const response = await fetch("/api/admin/sports", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: row.id, baseRate: Number(row.baseRate), nightRate: row.nightRate ? Number(row.nightRate) : null, nightFrom: Number(row.nightFrom), openHour: Number(row.openHour), closeHour: Number(row.closeHour) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.message || t.failed);
       setRows(body.sports);
-      notify("success", t.saved);
+      // Staff below manager level: the change waits for a manager's approval (คูปอง 6.2).
+      notify(response.status === 202 ? "info" : "success", response.status === 202 ? t.pending : t.saved);
     } catch (reason) {
       notify("error", (reason as Error).message || t.failed);
     } finally {
@@ -60,7 +64,7 @@ export function AdminSportRates({ lang }: { lang: Lang }) {
   return (
     <section className="admin-panel">
       <h2>{t.title}</h2>
-      <p>{t.intro}</p>
+      <p>{t.intro} {t.promoNote}</p>
       {error ? <AdminNotice tone="error" lang={lang}>{t.loadFailed} · {error}</AdminNotice> : null}
       <div className="admin-table-scroll">
         <table className="admin-rates-table">

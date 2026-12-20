@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { assertAdminRequest } from "@/lib/admin-auth";
+import { adminSessionCookieName, assertAdminRequest, getAdminIdentity, isApprover } from "@/lib/admin-auth";
 import { query } from "@/lib/db";
 import { parseJsonBody, validationErrorResponse } from "@/lib/security";
 import { contentProblem } from "@/lib/site-settings";
@@ -77,6 +77,11 @@ export async function PUT(request: NextRequest) {
   }
   const problem = contentProblem(body.contentType, body.slug, body.metadata, { title: body.title, price: body.price });
   if (problem) return NextResponse.json({ message: problem }, { status: 400 });
+  // คูปอง 6.2: a sold price changes through ราคาและเวลา, where staff below manager level ask for approval.
+  const [stored] = await query<{ price: number | string }>("SELECT price FROM app_content_items WHERE id = ? LIMIT 1", [body.id]);
+  if (stored && Number(stored.price) !== Number(body.price) && !isApprover(await getAdminIdentity(request.cookies.get(adminSessionCookieName())?.value || ""))) {
+    return NextResponse.json({ message: "แก้ราคาได้ที่หน้า ราคาและเวลา (ผู้จัดการอนุมัติ): ส่วนอื่นของคอนเทนต์แก้ได้ตามปกติ" }, { status: 403 });
+  }
 
   try {
     await query(

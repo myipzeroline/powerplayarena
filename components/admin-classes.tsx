@@ -6,14 +6,14 @@ import { useAdminFeedback } from "@/components/admin-feedback";
 import { AdminNotice } from "@/components/admin-notice";
 import { clockOf, minutesOf, timesOn, timetableOf, type ClassProgram } from "@/lib/class-programs";
 
-// Back office · Classes (แก้ 8-11): every class program — HYROX, Pilates, Airfit and the free Service
+// Back office · Classes (แก้ 8-11): every class program — CrossFit (service key "hyrox"), Pilates, Airfit and the free Service
 // Classes — with its times, places, instructors, rooms and coupons, the weekly timetable members see,
 // and the class times of a day with who booked, how they paid, and a way to cancel a time for everyone.
 
 type Lang = "th" | "en";
 type ProgramRow = { id: number; slug: string; title: string; subtitle: string | null; body: string | null; icon: string; price: number; metadata: string | null; sortOrder: number; active: boolean; program: ClassProgram | null; problem: string | null };
 type BookingRow = { id: number; bookingNo: string; classKey: string; time: string; status: string; amount: number; userCouponId: number | null; resource: string | null; trainerName: string | null; displayName: string; memberCode: string; phone: string | null; metadata: string | null; checkedInAt: string | null; cancelReason: string | null; taken: number };
-type Data = { date: string; programs: ProgramRow[]; bookings: BookingRow[] };
+type Data = { date: string; programs: ProgramRow[]; bookings: BookingRow[]; couponPacks?: { category: string; price: number; totalUses: number }[] };
 type ScheduleRow = { day: number; time: string; instructor: string };
 type InstructorRow = { name: string; from: string; to: string };
 type Form = {
@@ -30,7 +30,7 @@ const dayOrder = [1, 2, 3, 4, 5, 6, 0];
 
 const copy = {
   th: {
-    title: "คลาสและตารางเรียน", intro: "ตั้งค่าคลาสที่สมาชิกจองในแอป (HYROX, Pilates, Airfit, Service Class) ดูตารางรายสัปดาห์ และรายชื่อผู้จองของแต่ละรอบ",
+    title: "คลาสและตารางเรียน", intro: "ตั้งค่าคลาสที่สมาชิกจองในแอป (CrossFit, Pilates, Airfit, Service Class) ดูตารางรายสัปดาห์ และรายชื่อผู้จองของแต่ละรอบ",
     day: "วันที่", today: "วันนี้", all: "ทั้งหมด", roster: "รอบเรียนของวัน", showEmpty: "แสดงรอบที่ยังไม่มีผู้จอง", noSessions: "ไม่มีรอบเรียนที่มีผู้จองในวันนี้", noTimes: "ไม่มีรอบเรียนในวันนี้",
     booked: "จองแล้ว", places: "ที่", short: "ยังไม่ครบขั้นต่ำ", cancelSession: "ยกเลิกรอบนี้", cancelTitle: "ยกเลิกรอบเรียนนี้ให้ทุกคน?", cancelMessage: "ผู้จองทุกคนจะได้รับแจ้ง คูปองคืนอัตโนมัติ เงินที่จ่ายแล้วคืนเป็นเครดิตในแอป", reason: "เหตุผล (แจ้งสมาชิก)", reasonDefault: "ผู้สอนติดภารกิจ ขออภัยในความไม่สะดวก",
     viaCoupon: "คูปอง", viaPackage: "แพ็กเกจ", viaFree: "ฟรี", viaMoney: "ชำระเงิน", pending: "รอชำระ", cancelled: "ยกเลิก", checkedIn: "เช็คอินแล้ว",
@@ -44,10 +44,13 @@ const copy = {
       trainerLink: "ให้สมาชิกเลือกผู้สอน (หน้าเทรนเนอร์)", trainerMatch: "แสดงเฉพาะเทรนเนอร์ที่มีคำนี้ (เช่น pilates)", weeks: "จำนวนสัปดาห์ (Series)", simulations: "Simulation ที่ได้ (Series)", label: "ชื่อแพ็กเกจ (Series)",
     },
     kindNames: { coupon: "ใช้คูปอง", free: "ฟรี (Active Member)", session: "จ่ายต่อครั้ง", series: "โปรแกรม Series" },
-    serviceNames: { hyrox: "HYROX", pilates: "Pilates", airfit: "Airfit", service: "Service Class" },
+    serviceNames: { hyrox: "CrossFit", pilates: "Pilates", airfit: "Airfit", service: "Service Class" },
+    // คลาส 3.2: paid classes (with their price) and the free classes the club runs, in two colours.
+    typeFilter: "ประเภทคลาส", types: { all: "ทุกประเภท", paid: "แบบเก็บเงิน", free: "แบบเราจัดเอง (ฟรี)" } as Record<string, string>, legend: "สีของคลาส", paidPrice: (text: string) => `เก็บเงิน · ${text}`, freeLabel: "จัดเอง · ฟรีสำหรับสมาชิก", couponFrom: (price: string) => `คูปองเริ่ม ${price} ฿`, perTime: (price: string) => `${price} ฿/ครั้ง`,
+    confirmSaveTitle: "ยืนยันบันทึกคลาส?", confirmAddTitle: "ยืนยันเพิ่มคลาส?", confirmMessage: "สมาชิกเห็นการเปลี่ยนแปลงในแอปทันที รอบที่มีคนจองแล้วยังอยู่",
   },
   en: {
-    title: "Classes and timetable", intro: "Set up the classes members book in the app (HYROX, Pilates, Airfit, Service Class), see the weekly timetable and who booked each class time.",
+    title: "Classes and timetable", intro: "Set up the classes members book in the app (CrossFit, Pilates, Airfit, Service Class), see the weekly timetable and who booked each class time.",
     day: "Date", today: "Today", all: "All", roster: "Class times of the day", showEmpty: "Show times nobody booked", noSessions: "No booked class times on this day", noTimes: "No class times on this day",
     booked: "Booked", places: "places", short: "Below the minimum", cancelSession: "Cancel this time", cancelTitle: "Cancel this class time for everyone?", cancelMessage: "Everyone booked is told; vouchers come back and money paid returns as app credit.", reason: "Reason (sent to members)", reasonDefault: "The instructor is unavailable. Sorry for the inconvenience",
     viaCoupon: "Voucher", viaPackage: "Package", viaFree: "Free", viaMoney: "Paid", pending: "Awaiting payment", cancelled: "Cancelled", checkedIn: "Checked in",
@@ -61,7 +64,9 @@ const copy = {
       trainerLink: "Members choose the instructor (trainer page)", trainerMatch: "Only trainers mentioning (e.g. pilates)", weeks: "Weeks (Series)", simulations: "Simulations granted (Series)", label: "Package name (Series)",
     },
     kindNames: { coupon: "Voucher", free: "Free (Active Member)", session: "Pay per time", series: "Series program" },
-    serviceNames: { hyrox: "HYROX", pilates: "Pilates", airfit: "Airfit", service: "Service Class" },
+    serviceNames: { hyrox: "CrossFit", pilates: "Pilates", airfit: "Airfit", service: "Service Class" },
+    typeFilter: "Class type", types: { all: "All types", paid: "Paid", free: "Run by the club (free)" } as Record<string, string>, legend: "Class colours", paidPrice: (text: string) => `Paid · ${text}`, freeLabel: "Club class · free for members", couponFrom: (price: string) => `vouchers from ${price} ฿`, perTime: (price: string) => `${price} ฿ a time`,
+    confirmSaveTitle: "Save this class?", confirmAddTitle: "Add this class?", confirmMessage: "Members see the change in the app at once; times already booked stay.",
   },
 } as const;
 
@@ -137,12 +142,13 @@ function paidVia(booking: BookingRow, t: (typeof copy)[Lang]) {
 
 export function AdminClasses({ lang }: { lang: Lang }) {
   const t = copy[lang];
-  const { notify } = useAdminFeedback();
+  const { notify, confirm } = useAdminFeedback();
   const [date, setDate] = useState(bangkokToday);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [service, setService] = useState<string>("all");
+  const [classType, setClassType] = useState<"all" | "paid" | "free">("all");
   const [showEmpty, setShowEmpty] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
   const [formError, setFormError] = useState("");
@@ -158,7 +164,22 @@ export function AdminClasses({ lang }: { lang: Lang }) {
     return () => { alive = false; };
   }, [date, revision]);
 
-  const programs = (data?.programs || []).filter((row) => service === "all" || row.program?.service === service || record(row.metadata).service === service);
+  // คลาส 3.2: a paid class (pay per time, a Series, or class vouchers) or a class the club runs for free.
+  const kindOf = (row: ProgramRow) => String(row.program?.kind || record(row.metadata).kind || "coupon");
+  const typeOf = (row: ProgramRow): "paid" | "free" => (kindOf(row) === "free" ? "free" : "paid");
+  const money = (value: number) => Number(value || 0).toLocaleString(lang === "th" ? "th-TH" : "en-US");
+  const priceText = (row: ProgramRow) => {
+    if (typeOf(row) === "free") return t.freeLabel;
+    if (kindOf(row) === "coupon") {
+      const categories = row.program?.couponCategories || [];
+      const packs = (data?.couponPacks || []).filter((pack) => categories.includes(pack.category));
+      const lowest = packs.length ? Math.min(...packs.map((pack) => Number(pack.price))) : 0;
+      return t.paidPrice(lowest ? t.couponFrom(money(lowest)) : t.kindNames.coupon);
+    }
+    return t.paidPrice(t.perTime(money(Number(row.price || 0))));
+  };
+  const programs = (data?.programs || []).filter((row) => (service === "all" || row.program?.service === service || record(row.metadata).service === service) && (classType === "all" || typeOf(row) === classType));
+  const typeBySlug = new Map((data?.programs || []).map((row) => [row.slug, typeOf(row)]));
   const live = programs.filter((row) => row.active && row.program);
   const sessions = live.flatMap((row) => timesOn(row.program!, date).map((time) => {
     const bookings = (data?.bookings || []).filter((booking) => booking.classKey === row.slug && booking.time === time);
@@ -179,6 +200,7 @@ export function AdminClasses({ lang }: { lang: Lang }) {
   const submit = async () => {
     if (!form) return;
     setFormError("");
+    if (!(await confirm({ title: form.id ? t.confirmSaveTitle : t.confirmAddTitle, message: t.confirmMessage, details: [[t.f.titleField, form.title], [t.f.service, t.serviceNames[form.service as keyof typeof t.serviceNames] || form.service], [t.f.kind, t.kindNames[form.kind as keyof typeof t.kindNames] || form.kind], [t.f.capacity, String(form.capacity)], [t.f.active, form.active ? t.on : t.off]], confirmLabel: t.save }))) return;
     const payload = { title: form.title, subtitle: form.subtitle, body: form.body, icon: form.icon, price: Number(form.price), active: form.active, sortOrder: Number(form.sortOrder), metadata: metadataOf(form) };
     const sent = form.id
       ? await send<Data>("/api/admin/classes", { method: "PUT", body: JSON.stringify({ id: form.id, ...payload }) })
@@ -202,15 +224,19 @@ export function AdminClasses({ lang }: { lang: Lang }) {
             <option value="all">{t.all}</option>
             {services.map((key) => <option key={key} value={key}>{t.serviceNames[key]}</option>)}
           </select>
+          <select value={classType} aria-label={t.typeFilter} onChange={(event) => setClassType(event.target.value as typeof classType)}>
+            {(["all", "paid", "free"] as const).map((key) => <option key={key} value={key}>{t.types[key]}</option>)}
+          </select>
           <label className="admin-inline-check"><input type="checkbox" checked={showEmpty} onChange={(event) => setShowEmpty(event.target.checked)} /> {t.showEmpty}</label>
         </div>
+        <p className="admin-class-legend" aria-label={t.legend}><span className="paid">{t.types.paid}</span><span className="free">{t.types.free}</span></p>
         {error ? <AdminNotice tone="error" lang={lang}>{t.loadFailed} · {error} <button type="button" onClick={() => setRevision((value) => value + 1)}>{t.retry}</button></AdminNotice> : null}
         <h3 className="admin-subhead">{t.roster}</h3>
         <div className="admin-class-sessions">
           {sessions.map((session) => {
             const short = session.program.minPeople > 0 && session.taken < session.program.minPeople;
             return (
-              <article key={`${session.row.id}-${session.time}`} className="admin-class-session">
+              <article key={`${session.row.id}-${session.time}`} className={`admin-class-session ${typeOf(session.row)}`}>
                 <header>
                   <div>
                     <b>{session.row.icon} {session.row.title}</b>
@@ -247,7 +273,7 @@ export function AdminClasses({ lang }: { lang: Lang }) {
                       {timetable.flatMap((row) => {
                         const entry = row.days.find((item) => item.day === day);
                         if (!entry) return [];
-                        return [<div key={row.slug} className="admin-timetable-cell"><b>{row.short}</b><span>{entry.slots.length > 3 ? `${entry.slots[0].time}–${entry.slots.at(-1)?.endTime} (${entry.slots.length})` : entry.slots.map((slot) => `${slot.time}${slot.instructor ? ` ${slot.instructor}` : ""}`).join(" · ")}</span></div>];
+                        return [<div key={row.slug} className={`admin-timetable-cell ${typeBySlug.get(row.slug) || "paid"}`}><b>{row.short}</b><span>{entry.slots.length > 3 ? `${entry.slots[0].time}–${entry.slots.at(-1)?.endTime} (${entry.slots.length})` : entry.slots.map((slot) => `${slot.time}${slot.instructor ? ` ${slot.instructor}` : ""}`).join(" · ")}</span></div>];
                       })}
                     </td>
                   ))}
@@ -261,9 +287,10 @@ export function AdminClasses({ lang }: { lang: Lang }) {
         <div className="admin-list-toolbar"><button type="button" onClick={() => { setFormError(""); setForm(formOf()); }}>{t.add}</button></div>
         <div className="admin-booking-cards">
           {programs.map((row) => (
-            <article key={row.id}>
+            <article key={row.id} className={`admin-class-program ${typeOf(row)}`}>
               <div>
                 <b>{row.icon} {row.title}</b>
+                <em className={`admin-class-type ${typeOf(row)}`}>{priceText(row)}</em>
                 <span>{t.serviceNames[(row.program?.service || record(row.metadata).service) as keyof typeof t.serviceNames] || String(record(row.metadata).service || "-")} · {t.kindNames[(row.program?.kind || "coupon") as keyof typeof t.kindNames]} · {row.program ? `${row.program.capacity} ${t.places} · ${row.program.minutes}′` : "-"}</span>
                 <small>{row.program ? (row.program.schedule.length ? row.program.schedule.map((entry) => `${dayName(lang, entry.day)} ${entry.time}`).join(" · ") : `${row.program.times[0]}–${row.program.times.at(-1)} (${row.program.times.length})`) : row.problem}</small>
               </div>
