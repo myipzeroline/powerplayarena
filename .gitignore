@@ -15,3 +15,6 @@ next-env.d.ts
 # Photos uploaded while the app runs (trainers by staff, group photos by members): keep them out of git
 # and include the folder in backups.
 public/uploads/
+
+# Notes and documents (README, reviews, plans, AGENTS.md, CLAUDE.md) stay on this computer, not in git.
+*.md
